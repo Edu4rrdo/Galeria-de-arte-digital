@@ -1,14 +1,16 @@
-"""Integración REST con Mercado Pago (Checkout Pro + validación HMAC de webhooks)."""
+"""Integración REST con Mercado Pago — Checkout Pro (API de Orders + webhooks HMAC)."""
 
 import hashlib
 import hmac
 import os
+import re
 import uuid
 
 import requests
 
 MP_API_BASE = "https://api.mercadopago.com"
 REQUEST_TIMEOUT = 15
+ORDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
 
 
 class MercadoPagoError(Exception):
@@ -44,10 +46,42 @@ def is_mp_sandbox() -> bool:
     return token.startswith("TEST-")
 
 
-def create_checkout_preference(order: dict, items: list[dict], base_url: str) -> dict:
-    """Crea una preferencia de pago en Mercado Pago Checkout Pro.
+def _extract_error_detail(resp) -> str:
+    try:
+        body = resp.json()
+    except ValueError:
+        return ""
+    if isinstance(body, dict):
+        errors = body.get("errors")
+        if isinstance(errors, list) and errors:
+            first = errors[0]
+            if isinstance(first, dict):
+                return str(first.get("message") or first.get("code") or "")
+        return str(body.get("message") or body.get("error") or "")
+    return ""
 
-    Nota: Mercado Pago rechaza auto_return y notification_url cuando el host no es HTTPS público.
+
+def _extract_checkout_url(data: dict) -> str:
+    if not isinstance(data, dict):
+        return ""
+    direct = data.get("checkout_url")
+    if direct:
+        return str(direct)
+    cfg = data.get("config") or {}
+    if isinstance(cfg, dict):
+        cpro = cfg.get("checkout_pro") or {}
+        if isinstance(cpro, dict) and cpro.get("checkout_url"):
+            return str(cpro["checkout_url"])
+    integ = data.get("integration_data") or {}
+    if isinstance(integ, dict) and integ.get("checkout_url"):
+        return str(integ["checkout_url"])
+    return ""
+
+
+def create_checkout_order(order: dict, items: list[dict], base_url: str) -> dict:
+    """Crea una orden en Mercado Pago Checkout Pro usando la API de Orders (/v1/orders).
+
+    Nota: Mercado Pago exige HTTPS público para auto_return.
     """
     token = get_access_token()
     if not token:
@@ -57,51 +91,62 @@ def create_checkout_preference(order: dict, items: list[dict], base_url: str) ->
 
     clean_base = (base_url or "").strip().rstrip("/")
     is_https = clean_base.lower().startswith("https://")
-    order_code = order["order_code"]
+    order_code = str(order["order_code"])
 
     mp_items = []
+    computed_total = 0.0
     for it in items:
         title = it.get("title") or it.get("title_snapshot") or "Obra de arte"
+        unit_price = round(float(it["price_mxn"]), 2)
+        computed_total += unit_price
         mp_items.append(
             {
-                "id": str(it.get("artwork_id") or it.get("id") or "obra"),
+                "external_code": str(it.get("artwork_id") or it.get("id") or "obra"),
                 "title": str(title)[:250],
                 "quantity": 1,
-                "currency_id": "MXN",
-                "unit_price": round(float(it["price_mxn"]), 2),
+                "unit_price": f"{unit_price:.2f}",
             }
         )
 
     shipping = round(float(order.get("shipping_mxn") or 0), 2)
     if shipping > 0:
+        computed_total += shipping
         mp_items.append(
             {
-                "id": "envio-asegurado",
+                "external_code": "envio-asegurado",
                 "title": "Envío asegurado y empaque museográfico",
                 "quantity": 1,
-                "currency_id": "MXN",
-                "unit_price": shipping,
+                "unit_price": f"{shipping:.2f}",
             }
         )
 
+    total_amount = round(float(order.get("total_mxn") if order.get("total_mxn") is not None else computed_total), 2)
+    # Asegura consistencia exacta con la suma de items exigida por /v1/orders
+    if abs(total_amount - round(computed_total, 2)) > 0.01:
+        total_amount = round(computed_total, 2)
+
+    online_cfg = {
+        "success_url": f"{clean_base}/?payment_return=success&order_code={order_code}",
+        "failure_url": f"{clean_base}/?payment_return=failure&order_code={order_code}",
+        "pending_url": f"{clean_base}/?payment_return=pending&order_code={order_code}",
+    }
+    if is_https:
+        online_cfg["auto_return"] = "approved"
+
     payload = {
-        "items": mp_items,
+        "type": "online",
+        "processing_mode": "manual",
+        "total_amount": f"{total_amount:.2f}",
         "external_reference": order_code,
-        "payer": {
-            "name": str(order.get("customer_name") or "").strip()[:120],
-            "email": str(order.get("customer_email") or "").strip()[:120],
-        },
-        "statement_descriptor": "GALAN ARTE",
-        "back_urls": {
-            "success": f"{clean_base}/?payment_return=success&order_code={order_code}",
-            "failure": f"{clean_base}/?payment_return=failure&order_code={order_code}",
-            "pending": f"{clean_base}/?payment_return=pending&order_code={order_code}",
+        "items": mp_items,
+        "config": {
+            "online": online_cfg,
         },
     }
 
-    if is_https:
-        payload["auto_return"] = "approved"
-        payload["notification_url"] = f"{clean_base}/api/webhooks/mercadopago"
+    payer_email = str(order.get("customer_email") or "").strip()[:120]
+    if payer_email:
+        payload["payer"] = {"email": payer_email}
 
     headers = {
         "Authorization": f"Bearer {token}",
@@ -111,7 +156,7 @@ def create_checkout_preference(order: dict, items: list[dict], base_url: str) ->
 
     try:
         resp = requests.post(
-            f"{MP_API_BASE}/checkout/preferences",
+            f"{MP_API_BASE}/v1/orders",
             json=payload,
             headers=headers,
             timeout=REQUEST_TIMEOUT,
@@ -120,35 +165,52 @@ def create_checkout_preference(order: dict, items: list[dict], base_url: str) ->
         raise MercadoPagoError("No fue posible conectar con Mercado Pago en este momento.") from exc
 
     if resp.status_code not in (200, 201):
-        detail = ""
-        try:
-            body = resp.json()
-            detail = body.get("message") or body.get("error") or ""
-        except ValueError:
-            detail = ""
-        msg = f"Mercado Pago rechazó la creación del pago ({resp.status_code})."
+        detail = _extract_error_detail(resp)
+        msg = f"Mercado Pago rechazó la creación de la orden ({resp.status_code})."
         if detail:
             msg = f"{msg} {detail}"
         raise MercadoPagoError(msg)
 
     data = resp.json()
-    preference_id = str(data.get("id") or "")
-    sandbox = is_mp_sandbox()
-    checkout_url = (
-        data.get("sandbox_init_point") if sandbox and data.get("sandbox_init_point") else data.get("init_point")
-    )
-    if not preference_id or not checkout_url:
+    mp_order_id = str(data.get("id") or "").strip()
+    checkout_url = _extract_checkout_url(data)
+    if not mp_order_id or not checkout_url:
         raise MercadoPagoError("Respuesta incompleta de Mercado Pago al generar el enlace de pago.")
 
     return {
-        "preference_id": preference_id,
-        "checkout_url": str(checkout_url),
-        "sandbox": sandbox,
+        "mp_order_id": mp_order_id,
+        "checkout_url": checkout_url,
+        "sandbox": is_mp_sandbox(),
     }
 
 
+def fetch_order(mp_order_id: str) -> dict:
+    """Consulta el estado real de una orden en Mercado Pago Orders API (/v1/orders/{id})."""
+    token = get_access_token()
+    if not token:
+        raise MercadoPagoError("Mercado Pago no está configurado (falta MP_ACCESS_TOKEN).")
+
+    clean_id = str(mp_order_id or "").strip()
+    if not clean_id or not ORDER_ID_RE.match(clean_id):
+        raise MercadoPagoError("ID de orden de Mercado Pago inválido.")
+
+    try:
+        resp = requests.get(
+            f"{MP_API_BASE}/v1/orders/{clean_id}",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise MercadoPagoError("No fue posible consultar la orden en Mercado Pago.") from exc
+
+    if resp.status_code != 200:
+        raise MercadoPagoError(f"No se pudo verificar la orden en Mercado Pago ({resp.status_code}).")
+
+    return resp.json()
+
+
 def fetch_payment(payment_id: str) -> dict:
-    """Consulta el estado real de un pago directamente en Mercado Pago."""
+    """Compatibilidad: consulta el estado de un pago clásico (/v1/payments/{id})."""
     token = get_access_token()
     if not token:
         raise MercadoPagoError("Mercado Pago no está configurado (falta MP_ACCESS_TOKEN).")
@@ -215,8 +277,28 @@ def verify_webhook_signature(
     return hmac.compare_digest(expected, v1.lower())
 
 
+def map_mp_order_status(order_status: str, status_detail: str = "") -> tuple[str, str, str]:
+    """Mapea estado de Orders API a (payment_status, order_status, artwork_status)."""
+    st = (order_status or "").strip().lower()
+    detail = (status_detail or "").strip().lower()
+
+    if st == "processed":
+        if detail == "refunded":
+            return "reembolsado", "cancelado", "disponible"
+        return "aprobado", "confirmado", "vendida"
+    if st in ("created", "action_required", "in_process", "pending", "processing"):
+        return "en_proceso", "pendiente", "reservada"
+    if st in ("failed", "expired"):
+        return "rechazado", "cancelado", "disponible"
+    if st in ("canceled", "cancelled"):
+        return "cancelado", "cancelado", "disponible"
+    if st == "refunded":
+        return "reembolsado", "cancelado", "disponible"
+    return "pendiente", "pendiente", "reservada"
+
+
 def map_mp_status(mp_status: str) -> tuple[str, str, str]:
-    """Devuelve (payment_status, order_status, artwork_status)."""
+    """Compatibilidad: mapea estado de Payments API a (payment_status, order_status, artwork_status)."""
     st = (mp_status or "").strip().lower()
     if st == "approved":
         return "aprobado", "confirmado", "vendida"

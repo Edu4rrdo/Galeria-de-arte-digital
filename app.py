@@ -32,11 +32,13 @@ from db import (
 )
 from payments_mp import (
     MercadoPagoError,
-    create_checkout_preference,
+    create_checkout_order,
+    fetch_order,
     fetch_payment,
     get_webhook_secret,
     is_mp_configured,
     is_mp_sandbox,
+    map_mp_order_status,
     map_mp_status,
     verify_webhook_signature,
 )
@@ -610,6 +612,83 @@ def _resolve_app_base_url() -> str:
     return request.url_root.rstrip("/")
 
 
+def _apply_mp_order_to_order(conn, mp_order_data: dict) -> tuple[dict | None, str]:
+    """Aplica el estado real de una orden de Mercado Pago Orders API sobre el pedido y sus obras."""
+    order_code = str(mp_order_data.get("external_reference") or "").strip()
+    if not order_code:
+        return None, "Orden MP sin external_reference."
+
+    order = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
+    if order is None:
+        return None, f"Pedido no encontrado: {order_code}"
+
+    mp_order_id = str(mp_order_data.get("id") or "").strip()
+    mp_status = str(mp_order_data.get("status") or "").strip().lower()
+    mp_detail = str(mp_order_data.get("status_detail") or "").strip().lower()
+    currency_id = str(mp_order_data.get("currency") or mp_order_data.get("currency_id") or "").strip().upper()
+
+    try:
+        tx_amount = float(mp_order_data.get("total_amount") or 0)
+    except (TypeError, ValueError):
+        tx_amount = 0.0
+
+    # Extraer el primer ID de pago dentro de transactions.payments si viene incluido
+    mp_payment_id = ""
+    txs = mp_order_data.get("transactions") or {}
+    if isinstance(txs, dict):
+        payments = txs.get("payments") or []
+        if isinstance(payments, list) and payments and isinstance(payments[0], dict):
+            mp_payment_id = str(payments[0].get("id") or "").strip()
+
+    # Seguridad: validar moneda y monto exacto antes de confirmar una compra
+    if mp_status == "processed" and mp_detail != "refunded":
+        if currency_id and currency_id != "MXN":
+            return None, f"Moneda inválida en orden {mp_order_id}: {currency_id}"
+        if abs(tx_amount - float(order["total_mxn"])) > 0.05:
+            return None, f"Monto no coincide en orden {mp_order_id}: {tx_amount} vs {order['total_mxn']}"
+
+    payment_status, order_status, artwork_status = map_mp_order_status(mp_status, mp_detail)
+    now = utc_now()
+    paid_at = order["paid_at"] or (now if (mp_status == "processed" and mp_detail != "refunded") else "")
+
+    conn.execute(
+        """
+        UPDATE orders
+           SET payment_provider = 'mercadopago',
+               payment_status = ?,
+               status = ?,
+               mp_preference_id = ?,
+               mp_payment_id = ?,
+               paid_at = ?
+         WHERE id = ?
+        """,
+        (
+            payment_status,
+            order_status,
+            mp_order_id or order["mp_preference_id"],
+            mp_payment_id or order["mp_payment_id"] or mp_order_id,
+            paid_at,
+            order["id"],
+        ),
+    )
+
+    items = conn.execute(
+        "SELECT artwork_id FROM order_items WHERE order_id = ? AND artwork_id IS NOT NULL",
+        (order["id"],),
+    ).fetchall()
+    artwork_ids = [r["artwork_id"] for r in items]
+    if artwork_ids:
+        placeholders = ",".join("?" for _ in artwork_ids)
+        conn.execute(
+            f"UPDATE artworks SET status = ?, updated_at = ? WHERE id IN ({placeholders})",
+            [artwork_status, now, *artwork_ids],
+        )
+
+    conn.commit()
+    updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone()
+    return _serialize_order(conn, updated), "ok"
+
+
 def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, str]:
     """Aplica el estado real de un pago de Mercado Pago sobre la orden y sus obras."""
     order_code = str(payment_data.get("external_reference") or "").strip()
@@ -795,17 +874,18 @@ def create_order():
                 "customer_name": customer_name,
                 "customer_email": customer_email,
                 "shipping_mxn": shipping,
+                "total_mxn": total,
             }
             try:
-                pref = create_checkout_preference(order_ctx, mp_items, _resolve_app_base_url())
+                mp_res = create_checkout_order(order_ctx, mp_items, _resolve_app_base_url())
             except MercadoPagoError as exc:
                 conn.rollback()
                 return jsonify({"error": str(exc)}), 502
 
-            checkout_url = pref["checkout_url"]
+            checkout_url = mp_res["checkout_url"]
             conn.execute(
                 "UPDATE orders SET mp_preference_id = ?, mp_checkout_url = ? WHERE id = ?",
-                (pref["preference_id"], checkout_url, order_id),
+                (mp_res["mp_order_id"], checkout_url, order_id),
             )
 
         conn.commit()
@@ -847,9 +927,10 @@ def retry_mp_checkout(order_id: int):
             "customer_name": order["customer_name"],
             "customer_email": order["customer_email"],
             "shipping_mxn": float(order["shipping_mxn"]),
+            "total_mxn": float(order["total_mxn"]),
         }
         try:
-            pref = create_checkout_preference(
+            mp_res = create_checkout_order(
                 order_ctx,
                 [dict(it) for it in items],
                 _resolve_app_base_url(),
@@ -865,11 +946,11 @@ def retry_mp_checkout(order_id: int):
                    mp_checkout_url = ?
              WHERE id = ?
             """,
-            (pref["preference_id"], pref["checkout_url"], order_id),
+            (mp_res["mp_order_id"], mp_res["checkout_url"], order_id),
         )
         conn.commit()
         updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-        return jsonify({"checkout_url": pref["checkout_url"], "order": _serialize_order(conn, updated)})
+        return jsonify({"checkout_url": mp_res["checkout_url"], "order": _serialize_order(conn, updated)})
     finally:
         conn.close()
 
@@ -879,29 +960,43 @@ def retry_mp_checkout(order_id: int):
 def sync_mp_payment():
     data = request.get_json(silent=True) or {}
     payment_id = str(data.get("payment_id") or "").strip()
+    mp_order_id = str(data.get("mp_order_id") or data.get("order_id") or "").strip()
     order_code = str(data.get("order_code") or "").strip()
-
-    if not payment_id:
-        return jsonify({"error": "Falta el ID de pago de Mercado Pago."}), 400
 
     conn = get_conn()
     try:
         user = _current_user(conn)
+        target = None
         if order_code:
             target = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
             if target is None:
                 return jsonify({"error": "Pedido no encontrado."}), 404
             if target["user_id"] != user["id"] and user["role"] not in ("admin", "owner"):
                 return jsonify({"error": "No tienes permisos sobre este pedido."}), 403
+            if not mp_order_id and not payment_id and target["mp_preference_id"]:
+                mp_order_id = target["mp_preference_id"]
+
+        if not mp_order_id and not payment_id:
+            return jsonify({"error": "Falta el ID de orden o pago de Mercado Pago."}), 400
+
+        # Orders API cuando viene mp_order_id o un ID alfanumérico (ORD...)
+        use_orders_api = bool(mp_order_id) or (payment_id and not payment_id.isdigit())
+        lookup_id = mp_order_id or payment_id
 
         try:
-            payment_data = fetch_payment(payment_id)
+            if use_orders_api:
+                mp_data = fetch_order(lookup_id)
+                ext_ref = str(mp_data.get("external_reference") or "").strip()
+                mp_status = str(mp_data.get("status") or "")
+            else:
+                mp_data = fetch_payment(lookup_id)
+                ext_ref = str(mp_data.get("external_reference") or "").strip()
+                mp_status = str(mp_data.get("status") or "")
         except MercadoPagoError as exc:
             return jsonify({"error": str(exc)}), 502
 
-        ext_ref = str(payment_data.get("external_reference") or "").strip()
         if order_code and ext_ref != order_code:
-            return jsonify({"error": "El pago no corresponde a este pedido."}), 400
+            return jsonify({"error": "El registro de Mercado Pago no corresponde a este pedido."}), 400
 
         order_row = conn.execute("SELECT * FROM orders WHERE order_code = ?", (ext_ref,)).fetchone()
         if order_row is None:
@@ -909,14 +1004,18 @@ def sync_mp_payment():
         if order_row["user_id"] != user["id"] and user["role"] not in ("admin", "owner"):
             return jsonify({"error": "No tienes permisos sobre este pedido."}), 403
 
-        updated_order, reason = _apply_mp_payment_to_order(conn, payment_data)
+        if use_orders_api:
+            updated_order, reason = _apply_mp_order_to_order(conn, mp_data)
+        else:
+            updated_order, reason = _apply_mp_payment_to_order(conn, mp_data)
+
         if updated_order is None:
             return jsonify({"error": reason}), 409
 
         return jsonify(
             {
                 "order": updated_order,
-                "mp_status": str(payment_data.get("status") or ""),
+                "mp_status": mp_status,
             }
         )
     finally:
@@ -944,24 +1043,37 @@ def mercadopago_webhook():
         if not verify_webhook_signature(x_signature, x_request_id, data_id, secret):
             return jsonify({"error": "Firma de webhook inválida."}), 401
 
-    if event_type and event_type != "payment":
-        return jsonify({"ok": True, "ignored": event_type}), 200
-    if not data_id or not data_id.isdigit():
-        return jsonify({"ok": True, "ignored": "no_payment_id"}), 200
+    is_order_event = event_type in ("order", "orders", "orders_v2") or data_id.upper().startswith("ORD")
+    is_payment_event = event_type == "payment"
+
+    if not is_order_event and not is_payment_event:
+        return jsonify({"ok": True, "ignored": event_type or "unknown"}), 200
+    if not data_id:
+        return jsonify({"ok": True, "ignored": "missing_id"}), 200
     if not is_mp_configured():
         return jsonify({"ok": True, "ignored": "mp_not_configured"}), 200
 
-    try:
-        payment_data = fetch_payment(data_id)
-    except MercadoPagoError as exc:
-        print(f"[AVISO MP WEBHOOK] {exc}")
-        return jsonify({"ok": False, "error": "fetch_failed"}), 200
-
     conn = get_conn()
     try:
-        updated_order, reason = _apply_mp_payment_to_order(conn, payment_data)
+        if is_order_event:
+            try:
+                mp_data = fetch_order(data_id)
+            except MercadoPagoError as exc:
+                print(f"[AVISO MP WEBHOOK ORDER] {exc}")
+                return jsonify({"ok": False, "error": "fetch_failed"}), 200
+            updated_order, reason = _apply_mp_order_to_order(conn, mp_data)
+        else:
+            if not data_id.isdigit():
+                return jsonify({"ok": True, "ignored": "invalid_payment_id"}), 200
+            try:
+                mp_data = fetch_payment(data_id)
+            except MercadoPagoError as exc:
+                print(f"[AVISO MP WEBHOOK PAYMENT] {exc}")
+                return jsonify({"ok": False, "error": "fetch_failed"}), 200
+            updated_order, reason = _apply_mp_payment_to_order(conn, mp_data)
+
         if updated_order is None:
-            print(f"[AVISO MP WEBHOOK] Pago {data_id} ignorado: {reason}")
+            print(f"[AVISO MP WEBHOOK] Evento {data_id} ignorado: {reason}")
             return jsonify({"ok": True, "status": "ignored", "reason": reason}), 200
         return jsonify({"ok": True, "order_code": updated_order["order_code"]}), 200
     finally:

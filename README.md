@@ -82,15 +82,15 @@ Los datos persistentes se conservan en los volúmenes:
 - `./uploads` — Imágenes subidas desde el panel de gestión
 - `./static/thumbs` — Caché de miniaturas optimizadas
 
-## Pagos con Tarjeta (Mercado Pago Checkout Pro)
+## Pagos con Tarjeta (Mercado Pago Checkout Pro — API de Orders)
 
-La galería integra **Mercado Pago Checkout Pro** sin almacenar nunca datos de tarjeta en el servidor:
+La galería integra **Mercado Pago Checkout Pro** mediante la **API de Orders** (`/v1/orders`) sin almacenar nunca datos de tarjeta en el servidor:
 
-1. Entra a [Mercado Pago Developers](https://www.mercadopago.com.mx/developers/panel) y crea una aplicación de tipo **Pagos online → Checkout Pro**.
-2. Copia el **Access Token** de prueba en `MP_ACCESS_TOKEN` dentro de tu `.env` (con `MP_SANDBOX=true`).
-3. En la sección **Webhooks → Configurar notificaciones**, registra:
+1. Entra a [Mercado Pago Developers](https://www.mercadopago.com.mx/developers/panel) y crea una aplicación de **Checkout Pro → API de Orders**.
+2. Activa las **Credenciales de prueba**, copia el **Access Token** en `MP_ACCESS_TOKEN` dentro de tu `.env` (con `MP_SANDBOX=true`).
+3. En la sección **Configuración de webhooks**, registra:
    - URL de producción: `https://<tu-dominio>/api/webhooks/mercadopago`
-   - Evento: **Pagos (`payment`)**
+   - Evento: **Order (`order`)** *(y opcionalmente `payment` por compatibilidad)*
    - Copia la **clave secreta** generada en `MP_WEBHOOK_SECRET`.
-4. Al recibir un pago aprobado (y validar que la firma HMAC-SHA256, moneda `MXN` y monto coincidan), el pedido pasa a **`confirmado`** y las obras se marcan automáticamente como **`vendida`**. Si el pago es rechazado, cancelado o reembolsado, las obras se liberan a **`disponible`**.
-5. En pruebas locales (`http://127.0.0.1:8000`), la galería omite automáticamente `auto_return` y `notification_url` (ya que Mercado Pago exige `https://`); para recibir webhooks en local puedes usar un túnel HTTPS o probar directamente en tu servidor con HTTPS.
+4. Al recibir una orden procesada (`processed`) y validar la firma HMAC-SHA256, moneda `MXN` y monto exacto, el pedido pasa a **`confirmado`** y las obras se marcan automáticamente como **`vendida`**. Si el pago falla, expira, se cancela o se reembolsa, las obras se liberan a **`disponible`**.
+5. En pruebas locales (`http://127.0.0.1:8000`), la galería omite automáticamente `auto_return` (Mercado Pago exige `https://`); el retorno sincroniza el estado al instante y en producción con HTTPS el webhook lo actualiza en segundo plano.

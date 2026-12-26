@@ -136,20 +136,26 @@
     if (!payReturn) return false;
 
     const paymentId = params.get("payment_id") || params.get("collection_id") || "";
+    const mpOrderId = params.get("order_id") || "";
     const orderCode = params.get("external_reference") || params.get("order_code") || "";
 
     window.history.replaceState({}, document.title, window.location.pathname);
 
-    if (state.user && paymentId && /^\d+$/.test(paymentId)) {
+    if (state.user && (mpOrderId || paymentId || orderCode)) {
       try {
         const res = await api("/api/payments/mercadopago/sync", {
           method: "POST",
-          json: { payment_id: paymentId, order_code: orderCode },
+          json: {
+            mp_order_id: mpOrderId,
+            payment_id: paymentId,
+            order_code: orderCode,
+          },
         });
         await loadArtworks();
-        if (res.mp_status === "approved") {
+        const st = (res.mp_status || "").toLowerCase();
+        if (st === "approved" || st === "processed") {
           toast(`¡Pago aprobado! Tu pedido ${res.order.order_code} está confirmado.`, "success");
-        } else if (res.mp_status === "rejected" || res.mp_status === "cancelled") {
+        } else if (["rejected", "cancelled", "canceled", "failed", "expired"].includes(st)) {
           toast(`El pago del pedido ${res.order.order_code} no fue aprobado.`, "error");
         } else {
           toast(`Tu pago de ${res.order.order_code} está en proceso de confirmación.`, "info");
@@ -745,8 +751,8 @@
                 : ""
             }
             ${
-              allowManage && isMp && order.mp_payment_id
-                ? `<button class="btn btn-outline btn-sm" data-sync-mp="${esc(order.mp_payment_id)}" data-sync-code="${esc(order.order_code)}">Verificar MP</button>`
+              allowManage && isMp && (order.mp_preference_id || order.mp_payment_id)
+                ? `<button class="btn btn-outline btn-sm" data-sync-order="${esc(order.mp_preference_id || "")}" data-sync-mp="${esc(order.mp_payment_id || "")}" data-sync-code="${esc(order.order_code)}">Verificar MP</button>`
                 : ""
             }
             ${
@@ -770,7 +776,7 @@
         </div>
         <div class="order-card-foot">
           <span><strong>${esc(order.customer_name)}</strong> · ${esc(order.customer_phone)} · ${esc(order.shipping_address)}</span>
-          <span>${esc(order.payment_method)}${order.mp_payment_id ? ` · MP #${esc(order.mp_payment_id)}` : ""} · ${esc(order.created_at)}</span>
+          <span>${esc(order.payment_method)}${(order.mp_payment_id || order.mp_preference_id) ? ` · MP #${esc(order.mp_payment_id || order.mp_preference_id)}` : ""} · ${esc(order.created_at)}</span>
         </div>
       </div>`;
   }
@@ -1217,13 +1223,14 @@
           .catch((err) => toast(err.message, "error"));
         return;
       }
-      const syncMpBtn = e.target.closest("[data-sync-mp]");
+      const syncMpBtn = e.target.closest("[data-sync-code]");
       if (syncMpBtn) {
         api("/api/payments/mercadopago/sync", {
           method: "POST",
           json: {
-            payment_id: syncMpBtn.dataset.syncMp,
-            order_code: syncMpBtn.dataset.syncCode,
+            mp_order_id: syncMpBtn.dataset.syncOrder || "",
+            payment_id: syncMpBtn.dataset.syncMp || "",
+            order_code: syncMpBtn.dataset.syncCode || "",
           },
         })
           .then(async (res) => {
