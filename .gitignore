@@ -31,6 +31,7 @@ env/
 *.crt
 *.pfx
 *ssh*
+*.zip
 
 # Sistema operativo / IDE
 .DS_Store
