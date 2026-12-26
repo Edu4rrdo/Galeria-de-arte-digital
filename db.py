@@ -101,6 +101,22 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
         )
 
 
+def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
+    """Agrega de forma idempotente columnas de pago a bases existentes."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
+    migrations = [
+        ("payment_provider", "TEXT NOT NULL DEFAULT 'manual'"),
+        ("payment_status", "TEXT NOT NULL DEFAULT 'pendiente'"),
+        ("mp_preference_id", "TEXT NOT NULL DEFAULT ''"),
+        ("mp_payment_id", "TEXT NOT NULL DEFAULT ''"),
+        ("mp_checkout_url", "TEXT NOT NULL DEFAULT ''"),
+        ("paid_at", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    for col, definition in migrations:
+        if col not in existing:
+            conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {definition}")
+
+
 def init_db() -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
     conn = get_conn()
@@ -152,6 +168,12 @@ def init_db() -> None:
                 total_mxn REAL NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pendiente'
                     CHECK (status IN ('pendiente', 'confirmado', 'enviado', 'entregado', 'cancelado')),
+                payment_provider TEXT NOT NULL DEFAULT 'manual',
+                payment_status TEXT NOT NULL DEFAULT 'pendiente',
+                mp_preference_id TEXT NOT NULL DEFAULT '',
+                mp_payment_id TEXT NOT NULL DEFAULT '',
+                mp_checkout_url TEXT NOT NULL DEFAULT '',
+                paid_at TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id)
             );
@@ -181,6 +203,8 @@ def init_db() -> None:
             );
             """
         )
+
+        _migrate_orders_columns(conn)
 
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(

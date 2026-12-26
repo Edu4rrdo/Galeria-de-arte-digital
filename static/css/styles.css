@@ -1746,6 +1746,69 @@ button {
   border-radius: 6px;
 }
 
+.mp-status-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(0, 158, 227, 0.1);
+  border: 1px solid rgba(0, 158, 227, 0.3);
+  color: #8ed6f7;
+}
+
+.mp-status-note.warn {
+  background: rgba(216, 168, 86, 0.12);
+  border-color: rgba(216, 168, 86, 0.35);
+  color: #ecc57a;
+}
+
+.payment-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.payment-pill.aprobado {
+  background: rgba(104, 181, 136, 0.16);
+  color: #8ad6a7;
+  border-color: rgba(104, 181, 136, 0.35);
+}
+
+.payment-pill.en_proceso,
+.payment-pill.pendiente {
+  background: rgba(0, 158, 227, 0.14);
+  color: #8ed6f7;
+  border-color: rgba(0, 158, 227, 0.35);
+}
+
+.payment-pill.rechazado,
+.payment-pill.cancelado,
+.payment-pill.reembolsado {
+  background: rgba(217, 107, 107, 0.15);
+  color: #ed9999;
+  border-color: rgba(217, 107, 107, 0.35);
+}
+
+.mp-sandbox-tag {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(216, 168, 86, 0.2);
+  color: #ecc57a;
+  margin-left: 4px;
+}
+
 .cart-success {
   text-align: center;
   padding: 36px 12px;

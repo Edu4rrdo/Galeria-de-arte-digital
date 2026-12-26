@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  const MP_METHOD = "Mercado Pago (Tarjeta / MSI / OXXO)";
+
   const state = {
     config: {
       gallery_name: "Galán Arte Digital",
@@ -8,6 +10,8 @@
       require_login: true,
       shipping_flat_mxn: 350,
       categories: [],
+      mercadopago_enabled: false,
+      mercadopago_sandbox: true,
     },
     user: null,
     artworks: [],
@@ -119,9 +123,79 @@
     if (state.user || !state.config.require_login) {
       await loadArtworks();
       showAppShell();
-      switchView(state.activeView);
+      const handledReturn = await handleMercadoPagoReturn();
+      if (!handledReturn) switchView(state.activeView);
     } else {
       showAuthGate();
+    }
+  }
+
+  async function handleMercadoPagoReturn() {
+    const params = new URLSearchParams(window.location.search);
+    const payReturn = params.get("payment_return");
+    if (!payReturn) return false;
+
+    const paymentId = params.get("payment_id") || params.get("collection_id") || "";
+    const orderCode = params.get("external_reference") || params.get("order_code") || "";
+
+    window.history.replaceState({}, document.title, window.location.pathname);
+
+    if (state.user && paymentId && /^\d+$/.test(paymentId)) {
+      try {
+        const res = await api("/api/payments/mercadopago/sync", {
+          method: "POST",
+          json: { payment_id: paymentId, order_code: orderCode },
+        });
+        await loadArtworks();
+        if (res.mp_status === "approved") {
+          toast(`¡Pago aprobado! Tu pedido ${res.order.order_code} está confirmado.`, "success");
+        } else if (res.mp_status === "rejected" || res.mp_status === "cancelled") {
+          toast(`El pago del pedido ${res.order.order_code} no fue aprobado.`, "error");
+        } else {
+          toast(`Tu pago de ${res.order.order_code} está en proceso de confirmación.`, "info");
+        }
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    } else if (payReturn === "failure") {
+      toast("El pago en Mercado Pago fue cancelado o rechazado.", "error");
+    } else if (payReturn === "pending") {
+      toast("Tu pago quedó pendiente de confirmación en Mercado Pago.", "info");
+    } else if (payReturn === "success") {
+      toast("Regresaste desde Mercado Pago. Verifica el estado en Mis Pedidos.", "success");
+    }
+
+    if (state.user) {
+      switchView("orders");
+    }
+    return true;
+  }
+
+  function updatePaymentMethodNote() {
+    const sel = document.getElementById("co-payment");
+    const note = document.getElementById("mp-status-note");
+    const submitBtn = document.getElementById("checkout-submit-btn");
+    if (!sel || !note || !submitBtn) return;
+
+    if (sel.value === MP_METHOD) {
+      note.classList.remove("hidden");
+      if (state.config.mercadopago_enabled) {
+        note.classList.remove("warn");
+        const modeTag = state.config.mercadopago_sandbox
+          ? ` <span class="mp-sandbox-tag">Modo Pruebas</span>`
+          : "";
+        note.innerHTML =
+          `Pago seguro en Mercado Pago (tarjeta, MSI, SPEI u OXXO).${modeTag} Tu galería nunca almacena datos de tarjeta.`;
+        submitBtn.textContent = "Pagar con Mercado Pago";
+      } else {
+        note.classList.add("warn");
+        note.textContent =
+          "Mercado Pago aún no está activado (falta configurar MP_ACCESS_TOKEN en .env). Elige Transferencia SPEI o WhatsApp mientras tanto.";
+        submitBtn.textContent = "Confirmar pedido";
+      }
+    } else {
+      note.classList.add("hidden");
+      submitBtn.textContent = "Confirmar pedido y reservar";
     }
   }
 
@@ -507,11 +581,13 @@
 
   function openCart() {
     document.getElementById("cart-success").classList.add("hidden");
+    document.getElementById("cart-success-mp-btn").classList.add("hidden");
     document.getElementById("checkout-error").classList.add("hidden");
     if (state.user) {
       const nameInput = document.getElementById("co-name");
       if (!nameInput.value) nameInput.value = state.user.full_name;
     }
+    updatePaymentMethodNote();
     renderCart();
     document.getElementById("cart-drawer").classList.remove("hidden");
   }
@@ -588,9 +664,27 @@
       document.getElementById("cart-summary").classList.add("hidden");
       document.getElementById("success-order-code").textContent = res.order.order_code;
       document.getElementById("success-order-total").textContent = fmtMXN(res.order.total_mxn);
+
+      const mpBtn = document.getElementById("cart-success-mp-btn");
+      const hintEl = document.getElementById("success-order-hint");
+      if (res.checkout_url) {
+        mpBtn.href = res.checkout_url;
+        mpBtn.classList.remove("hidden");
+        hintEl.textContent = "Redirigiendo a Mercado Pago para completar tu pago de forma segura…";
+        toast(`Pedido ${res.order.order_code} creado. Redirigiendo a Mercado Pago…`, "success");
+        setTimeout(() => {
+          window.location.href = res.checkout_url;
+        }, 700);
+      } else {
+        mpBtn.classList.add("hidden");
+        hintEl.innerHTML =
+          "Las obras quedaron reservadas. Puedes consultar el estado en <strong>Mis Pedidos</strong>.";
+        toast(`Pedido ${res.order.order_code} registrado.`, "success");
+      }
+
       document.getElementById("cart-success").classList.remove("hidden");
       document.getElementById("checkout-form").reset();
-      toast(`Pedido ${res.order.order_code} registrado.`, "success");
+      updatePaymentMethodNote();
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
@@ -616,15 +710,45 @@
 
   function renderOrderCard(order, allowManage) {
     const statusOptions = ["pendiente", "confirmado", "enviado", "entregado", "cancelado"];
+    const isMp = order.payment_provider === "mercadopago";
+    const payLabel = {
+      aprobado: "Pago aprobado",
+      en_proceso: "Pago en proceso",
+      pendiente: "Pago pendiente",
+      rechazado: "Pago rechazado",
+      cancelado: "Pago cancelado",
+      reembolsado: "Reembolsado",
+    }[order.payment_status] || order.payment_status || "Pendiente";
+
+    const canPayMp =
+      !allowManage &&
+      order.status === "pendiente" &&
+      (isMp || order.mp_checkout_url);
+
     return `
       <div class="order-card">
         <div class="order-card-head">
           <div>
             <span class="order-code">${esc(order.order_code)}</span>
             <span class="status-badge ${order.status}">${order.status}</span>
+            ${
+              isMp
+                ? `<span class="payment-pill ${esc(order.payment_status || "pendiente")}">MP · ${esc(payLabel)}</span>`
+                : ""
+            }
           </div>
-          <div style="display:flex;align-items:center;gap:10px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <strong>${fmtMXN(order.total_mxn)}</strong>
+            ${
+              canPayMp
+                ? `<button class="btn btn-gold btn-sm" data-pay-mp="${order.id}">Pagar en Mercado Pago</button>`
+                : ""
+            }
+            ${
+              allowManage && isMp && order.mp_payment_id
+                ? `<button class="btn btn-outline btn-sm" data-sync-mp="${esc(order.mp_payment_id)}" data-sync-code="${esc(order.order_code)}">Verificar MP</button>`
+                : ""
+            }
             ${
               allowManage
                 ? `<select class="toolbar-input" style="width:auto;padding:6px 10px" data-order-status="${order.id}">
@@ -646,7 +770,7 @@
         </div>
         <div class="order-card-foot">
           <span><strong>${esc(order.customer_name)}</strong> · ${esc(order.customer_phone)} · ${esc(order.shipping_address)}</span>
-          <span>${esc(order.payment_method)} · ${esc(order.created_at)}</span>
+          <span>${esc(order.payment_method)}${order.mp_payment_id ? ` · MP #${esc(order.mp_payment_id)}` : ""} · ${esc(order.created_at)}</span>
         </div>
       </div>`;
   }
@@ -1082,6 +1206,34 @@
         if (u) openUserForm(u);
         return;
       }
+      const payMpBtn = e.target.closest("[data-pay-mp]");
+      if (payMpBtn) {
+        api(`/api/orders/${payMpBtn.dataset.payMp}/mercadopago/checkout`, { method: "POST" })
+          .then((res) => {
+            if (res.checkout_url) {
+              window.location.href = res.checkout_url;
+            }
+          })
+          .catch((err) => toast(err.message, "error"));
+        return;
+      }
+      const syncMpBtn = e.target.closest("[data-sync-mp]");
+      if (syncMpBtn) {
+        api("/api/payments/mercadopago/sync", {
+          method: "POST",
+          json: {
+            payment_id: syncMpBtn.dataset.syncMp,
+            order_code: syncMpBtn.dataset.syncCode,
+          },
+        })
+          .then(async (res) => {
+            toast(`Estado verificado en Mercado Pago: ${res.mp_status}`, "success");
+            await loadArtworks();
+            await loadManageOrders();
+          })
+          .catch((err) => toast(err.message, "error"));
+        return;
+      }
     });
 
     // Wall finish switcher
@@ -1157,6 +1309,7 @@
     document.getElementById("cart-close-btn").addEventListener("click", closeCart);
     document.getElementById("cart-backdrop").addEventListener("click", closeCart);
     document.getElementById("checkout-form").addEventListener("submit", submitCheckout);
+    document.getElementById("co-payment").addEventListener("change", updatePaymentMethodNote);
     document.getElementById("cart-success-orders-btn").addEventListener("click", () => {
       closeCart();
       switchView("orders");

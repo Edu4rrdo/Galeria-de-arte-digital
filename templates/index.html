@@ -443,19 +443,20 @@
               <textarea id="co-address" rows="2" placeholder="Calle, número, colonia, ciudad, estado y C.P." required></textarea>
             </div>
             <div class="field">
-              <label for="co-payment">Método de pago (plantilla)</label>
+              <label for="co-payment">Método de pago</label>
               <select id="co-payment">
+                <option value="Mercado Pago (Tarjeta / MSI / OXXO)">Mercado Pago (Tarjeta / MSI / OXXO)</option>
                 <option value="Transferencia SPEI">Transferencia SPEI</option>
-                <option value="Tarjeta — Simulación Plantilla">Tarjeta — Simulación Plantilla</option>
                 <option value="Acordar por WhatsApp">Acordar por WhatsApp</option>
               </select>
+              <p id="mp-status-note" class="mp-status-note hidden"></p>
             </div>
             <div class="field">
               <label for="co-notes">Notas adicionales (opcional)</label>
               <input id="co-notes" type="text" placeholder="Horario preferente, enmarcado, etc.">
             </div>
             <div id="checkout-error" class="form-error hidden"></div>
-            <button type="submit" class="btn btn-gold btn-full">Confirmar pedido y reservar</button>
+            <button type="submit" id="checkout-submit-btn" class="btn btn-gold btn-full">Confirmar pedido y continuar</button>
           </form>
         </div>
 
@@ -464,7 +465,8 @@
           <h3>Pedido registrado</h3>
           <p>Tu folio de seguimiento es <strong id="success-order-code"></strong></p>
           <p class="muted">Total registrado: <strong id="success-order-total"></strong></p>
-          <p class="muted">Las obras quedaron reservadas. Puedes consultar el estado en <strong>Mis Pedidos</strong>.</p>
+          <p class="muted" id="success-order-hint">Las obras quedaron reservadas. Puedes consultar el estado en <strong>Mis Pedidos</strong>.</p>
+          <a id="cart-success-mp-btn" class="btn btn-gold btn-full hidden" href="#" style="margin-bottom:10px;text-decoration:none">Ir a pagar en Mercado Pago</a>
           <button class="btn btn-outline btn-full" id="cart-success-orders-btn">Ver Mis Pedidos</button>
         </div>
       </div>

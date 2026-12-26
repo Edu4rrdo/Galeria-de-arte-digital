@@ -22,7 +22,8 @@ Plantilla inicial de galería de arte virtual inmersiva con tienda en línea int
 
 ```text
 ├── app.py                 # Servidor Flask y API REST
-├── db.py                  # Esquema SQLite, siembra inicial y helpers
+├── db.py                  # Esquema SQLite, migraciones y helpers
+├── payments_mp.py         # Integración Mercado Pago (Checkout Pro + webhooks)
 ├── catalog_seed.py        # Catálogo inicial de obras en img/
 ├── img/                   # Obras base de la colección
 ├── templates/index.html   # Interfaz web SPA
@@ -49,6 +50,10 @@ Variables requeridas en `.env`:
 - `COOKIE_SECURE`: usa `true` en producción bajo HTTPS y `false` en pruebas locales HTTP.
 - `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_NAME`, `ADMIN_PASSWORD`: cuenta inicial del administrador.
 - `OWNER_USERNAME`, `OWNER_EMAIL`, `OWNER_NAME`, `OWNER_PASSWORD`: cuenta inicial del dueño de la galería.
+- `MP_ACCESS_TOKEN`: Access Token de Mercado Pago (usa credenciales de **Prueba** en sandbox y de **Producción** al lanzar).
+- `MP_WEBHOOK_SECRET`: clave secreta del webhook configurada en Mercado Pago Developers para validar `x-signature` (HMAC-SHA256).
+- `MP_SANDBOX`: `true` para usar `sandbox_init_point` en pruebas; `false` para cobros reales.
+- `APP_BASE_URL`: URL base pública de la galería (ej. `https://tu-dominio.com`). Para que Mercado Pago active `auto_return` y envíe webhooks automáticamente debe ser `https://`.
 
 > **Importante:** Nunca subas `.env`, `data/`, `uploads/`, `static/thumbs/` ni llaves privadas al repositorio. Ya están incluidos en `.gitignore`.
 
@@ -77,6 +82,15 @@ Los datos persistentes se conservan en los volúmenes:
 - `./uploads` — Imágenes subidas desde el panel de gestión
 - `./static/thumbs` — Caché de miniaturas optimizadas
 
-## Estado de Plantilla
+## Pagos con Tarjeta (Mercado Pago Checkout Pro)
 
-El flujo de pago en el carrito funciona como simulación/reserva de pedido para validar el diseño y la experiencia de compra. Posteriormente se puede conectar una pasarela real (Stripe, Mercado Pago, etc.).
+La galería integra **Mercado Pago Checkout Pro** sin almacenar nunca datos de tarjeta en el servidor:
+
+1. Entra a [Mercado Pago Developers](https://www.mercadopago.com.mx/developers/panel) y crea una aplicación de tipo **Pagos online → Checkout Pro**.
+2. Copia el **Access Token** de prueba en `MP_ACCESS_TOKEN` dentro de tu `.env` (con `MP_SANDBOX=true`).
+3. En la sección **Webhooks → Configurar notificaciones**, registra:
+   - URL de producción: `https://<tu-dominio>/api/webhooks/mercadopago`
+   - Evento: **Pagos (`payment`)**
+   - Copia la **clave secreta** generada en `MP_WEBHOOK_SECRET`.
+4. Al recibir un pago aprobado (y validar que la firma HMAC-SHA256, moneda `MXN` y monto coincidan), el pedido pasa a **`confirmado`** y las obras se marcan automáticamente como **`vendida`**. Si el pago es rechazado, cancelado o reembolsado, las obras se liberan a **`disponible`**.
+5. En pruebas locales (`http://127.0.0.1:8000`), la galería omite automáticamente `auto_return` y `notification_url` (ya que Mercado Pago exige `https://`); para recibir webhooks en local puedes usar un túnel HTTPS o probar directamente en tu servidor con HTTPS.
