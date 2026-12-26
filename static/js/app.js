@@ -7,12 +7,17 @@
     config: {
       gallery_name: "Galán Arte Digital",
       gallery_tagline: "Galería Virtual & Colección Privada",
-      require_login: true,
+      require_login: false,
       shipping_flat_mxn: 350,
       categories: [],
       mercadopago_enabled: false,
       mercadopago_sandbox: true,
+      email_verification_enabled: false,
     },
+    pendingVerifyEmail: "",
+    resendTimer: null,
+    resendCountdown: 0,
+    reopenCartAfterAuth: false,
     user: null,
     artworks: [],
     roomName: "Todas las Salas",
@@ -227,9 +232,69 @@
     formSel.innerHTML = cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
   }
 
-  function showAuthGate() {
+  function showAuthGate(defaultTab = "login") {
     document.getElementById("auth-gate").classList.remove("hidden");
     document.getElementById("app-shell").classList.add("hidden");
+    const backBtn = document.getElementById("auth-back-btn");
+    backBtn.classList.toggle("hidden", Boolean(state.config.require_login));
+    document.getElementById("auth-eyebrow").textContent = state.config.require_login
+      ? "EXPOSICIÓN PRIVADA"
+      : "ACCESO DE COLECCIONISTA";
+    const regNote = document.getElementById("reg-email-note");
+    if (regNote) {
+      if (state.config.email_verification_enabled) {
+        regNote.classList.add("hidden");
+      } else {
+        regNote.textContent = "El envío de códigos por correo aún no está activado en el servidor (falta configurar SMTP o RESEND_API_KEY en .env).";
+        regNote.classList.remove("hidden");
+      }
+    }
+    setAuthTab(defaultTab);
+  }
+
+  function setAuthTab(mode) {
+    document.querySelectorAll(".auth-tab").forEach((t) => t.classList.toggle("active", t.dataset.authTab === mode));
+    document.getElementById("login-form").classList.toggle("hidden", mode !== "login");
+    document.getElementById("register-form").classList.toggle("hidden", mode !== "register");
+    document.getElementById("verify-form").classList.add("hidden");
+  }
+
+  function showVerifyStep(email, cooldownSeconds = 60) {
+    state.pendingVerifyEmail = email;
+    document.getElementById("verify-email-display").textContent = email;
+    document.getElementById("verify-code").value = "";
+    document.getElementById("verify-error").classList.add("hidden");
+    document.getElementById("login-form").classList.add("hidden");
+    document.getElementById("register-form").classList.add("hidden");
+    document.getElementById("verify-form").classList.remove("hidden");
+    startResendCooldown(cooldownSeconds);
+    document.getElementById("verify-code").focus();
+  }
+
+  function startResendCooldown(seconds) {
+    if (state.resendTimer) clearInterval(state.resendTimer);
+    state.resendCountdown = Math.max(0, Number(seconds || 0));
+    const btn = document.getElementById("verify-resend-btn");
+    const render = () => {
+      if (state.resendCountdown > 0) {
+        btn.disabled = true;
+        btn.textContent = `Reenviar (${state.resendCountdown}s)`;
+      } else {
+        btn.disabled = false;
+        btn.textContent = "Reenviar código";
+        if (state.resendTimer) {
+          clearInterval(state.resendTimer);
+          state.resendTimer = null;
+        }
+      }
+    };
+    render();
+    if (state.resendCountdown > 0) {
+      state.resendTimer = setInterval(() => {
+        state.resendCountdown -= 1;
+        render();
+      }, 1000);
+    }
   }
 
   function showAppShell() {
@@ -644,9 +709,10 @@
     errEl.classList.add("hidden");
 
     if (!state.user) {
+      state.reopenCartAfterAuth = true;
       closeCart();
-      showAuthGate();
-      toast("Inicia sesión para completar tu pedido.", "error");
+      showAuthGate("login");
+      toast("Inicia sesión o crea tu cuenta verificada para comprar.", "info");
       return;
     }
 
@@ -1071,14 +1137,16 @@
 
   // ---- Event Wiring ----
   function bindEvents() {
-    // Auth tabs
+    // Auth tabs & back to public gallery
     document.querySelectorAll(".auth-tab").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        const mode = tab.dataset.authTab;
-        document.querySelectorAll(".auth-tab").forEach((t) => t.classList.toggle("active", t === tab));
-        document.getElementById("login-form").classList.toggle("hidden", mode !== "login");
-        document.getElementById("register-form").classList.toggle("hidden", mode !== "register");
-      });
+      tab.addEventListener("click", () => setAuthTab(tab.dataset.authTab));
+    });
+    document.getElementById("auth-back-btn").addEventListener("click", async () => {
+      if (!state.artworks.length) {
+        await loadArtworks().catch(() => {});
+      }
+      showAppShell();
+      switchView(state.activeView || "gallery");
     });
 
     // Login
@@ -1099,6 +1167,10 @@
         await loadArtworks();
         showAppShell();
         switchView("gallery");
+        if (state.reopenCartAfterAuth) {
+          state.reopenCartAfterAuth = false;
+          openCart();
+        }
         toast(`Bienvenido, ${state.user.full_name}.`, "success");
       } catch (err) {
         errEl.textContent = err.message;
@@ -1106,31 +1178,100 @@
       }
     });
 
-    // Register
+    // Register Step 1: send verification code by email
     document.getElementById("register-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errEl = document.getElementById("register-error");
+      const btn = document.getElementById("register-submit-btn");
       errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Enviando código…";
       try {
+        const email = document.getElementById("reg-email").value.trim();
         const res = await api("/api/auth/register", {
           method: "POST",
           json: {
             full_name: document.getElementById("reg-name").value.trim(),
             username: document.getElementById("reg-username").value.trim(),
-            email: document.getElementById("reg-email").value.trim(),
+            email,
             password: document.getElementById("reg-password").value,
           },
         });
+        if (res.verification_required) {
+          toast("Te enviamos un código de 6 dígitos a tu correo.", "success");
+          showVerifyStep(res.email || email, res.cooldown_seconds || 60);
+        }
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Enviar código de verificación";
+      }
+    });
+
+    // Register Step 2: verify 6-digit OTP code
+    document.getElementById("verify-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("verify-error");
+      const btn = document.getElementById("verify-submit-btn");
+      errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Verificando…";
+      try {
+        const res = await api("/api/auth/register/verify", {
+          method: "POST",
+          json: {
+            email: state.pendingVerifyEmail,
+            code: document.getElementById("verify-code").value.trim(),
+          },
+        });
         state.user = res.user;
+        state.pendingVerifyEmail = "";
         syncAuthUI();
         await loadArtworks();
         showAppShell();
         switchView("gallery");
-        toast("Cuenta creada correctamente.", "success");
+        if (state.reopenCartAfterAuth) {
+          state.reopenCartAfterAuth = false;
+          openCart();
+        }
+        toast("¡Correo verificado! Tu cuenta está activa.", "success");
       } catch (err) {
         errEl.textContent = err.message;
         errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Verificar y crear cuenta";
       }
+    });
+
+    document.getElementById("verify-resend-btn").addEventListener("click", async () => {
+      const errEl = document.getElementById("verify-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/auth/register/resend", {
+          method: "POST",
+          json: { email: state.pendingVerifyEmail },
+        });
+        startResendCooldown(res.cooldown_seconds || 60);
+        toast("Enviamos un nuevo código a tu correo.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+        if (err.status === 429) {
+          startResendCooldown(30);
+        }
+      }
+    });
+
+    document.getElementById("verify-change-btn").addEventListener("click", () => {
+      setAuthTab("register");
+    });
+
+    // Only digits inside OTP field
+    document.getElementById("verify-code").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
     });
 
     // Logout & Login button
@@ -1140,13 +1281,13 @@
       syncAuthUI();
       if (state.config.require_login) {
         state.artworks = [];
-        showAuthGate();
+        showAuthGate("login");
       } else {
         switchView("gallery");
       }
       toast("Sesión cerrada.");
     });
-    document.getElementById("login-open-btn").addEventListener("click", showAuthGate);
+    document.getElementById("login-open-btn").addEventListener("click", () => showAuthGate("login"));
 
     // Navigation
     document.addEventListener("click", (e) => {

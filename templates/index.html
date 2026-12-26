@@ -18,9 +18,10 @@
     <div class="auth-backdrop"></div>
     <div class="auth-spotlight"></div>
     <div class="auth-card">
+      <button id="auth-back-btn" class="auth-back-btn hidden" type="button">← Volver a la galería</button>
       <div class="auth-brand">
         <div class="brand-monogram">G</div>
-        <p class="eyebrow">EXPOSICIÓN PRIVADA</p>
+        <p class="eyebrow" id="auth-eyebrow">COLECCIÓN DIGITAL</p>
         <h1 id="auth-gallery-name">Galán Arte Digital</h1>
         <p id="auth-gallery-tagline" class="auth-tagline">Galería Virtual &amp; Colección Privada</p>
       </div>
@@ -63,11 +64,28 @@
           <input id="reg-password" name="password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
         </div>
         <div id="register-error" class="form-error hidden" role="alert"></div>
-        <button type="submit" class="btn btn-gold btn-full">Crear cuenta de coleccionista</button>
+        <p id="reg-email-note" class="otp-info-note hidden"></p>
+        <button type="submit" id="register-submit-btn" class="btn btn-gold btn-full">Enviar código de verificación</button>
+      </form>
+
+      <form id="verify-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          Enviamos un código de 6 dígitos a <strong id="verify-email-display"></strong>. Ingresa el código para activar tu cuenta.
+        </p>
+        <div class="field">
+          <label for="verify-code">Código de verificación</label>
+          <input id="verify-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div id="verify-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="verify-submit-btn" class="btn btn-gold btn-full">Verificar y crear cuenta</button>
+        <div class="otp-actions">
+          <button type="button" id="verify-resend-btn" class="btn btn-ghost btn-sm">Reenviar código</button>
+          <button type="button" id="verify-change-btn" class="btn btn-ghost btn-sm">Cambiar correo</button>
+        </div>
       </form>
 
       <p class="auth-footer-note">
-        El acceso a la sala virtual y adquisición de obras requiere una cuenta verificada.
+        Puedes recorrer la galería libremente. Para comprar obras o guardar favoritos inicia sesión o verifica tu correo.
       </p>
     </div>
   </section>

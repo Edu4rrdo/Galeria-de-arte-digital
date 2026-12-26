@@ -4,7 +4,7 @@ Plantilla inicial de galería de arte virtual inmersiva con tienda en línea int
 
 ## Características Principales
 
-- **Acceso privado con autenticación:** Inicio de sesión y registro de clientes con contraseñas cifradas (`scrypt`) y sesiones `HttpOnly` / `SameSite=Lax`. La visibilidad pública o privada de la galería se puede alternar desde el panel de gestión.
+- **Acceso público con registro verificado:** Los visitantes pueden explorar libremente el recorrido virtual y el catálogo sin crear cuenta (configurable a modo privado desde el panel). Para comprar o guardar favoritos se requiere cuenta con contraseñas cifradas (`scrypt`), sesiones `HttpOnly` / `SameSite=Lax` y **verificación de correo con código de 6 dígitos**.
 - **Recorrido Virtual:** Sala museográfica con iluminación cenital, tres acabados de pared seleccionables (*Obsidiana*, *Marfil Museo*, *Piedra Cálida*), navegación por salas temáticas, flechas de teclado, tira de miniaturas y cédula curatorial por obra.
 - **Catálogo & E-Commerce:** Buscador, filtros por categoría y disponibilidad, ordenamiento, favoritos, vista previa **"Ver en ambiente"**, carrito lateral con cálculo de envío en servidor y registro real de pedidos con folio (`GAL-YYYY-NNNN`).
 - **Panel de Gestión (`admin` y `owner`):** Resumen de métricas del catálogo e ingresos, alta/edición/eliminación de obras con subida de imagen validada, administración de pedidos (marcar obras como vendidas o liberarlas al cancelar) y configuración de la galería.
@@ -24,6 +24,7 @@ Plantilla inicial de galería de arte virtual inmersiva con tienda en línea int
 ├── app.py                 # Servidor Flask y API REST
 ├── db.py                  # Esquema SQLite, migraciones y helpers
 ├── payments_mp.py         # Integración Mercado Pago (Checkout Pro + webhooks)
+├── mailer.py              # Envío de códigos de verificación (SMTP / Resend)
 ├── catalog_seed.py        # Catálogo inicial de obras en img/
 ├── img/                   # Obras base de la colección
 ├── templates/index.html   # Interfaz web SPA
@@ -54,6 +55,8 @@ Variables requeridas en `.env`:
 - `MP_WEBHOOK_SECRET`: clave secreta del webhook configurada en Mercado Pago Developers para validar `x-signature` (HMAC-SHA256).
 - `MP_SANDBOX`: `true` para usar `sandbox_init_point` en pruebas; `false` para cobros reales.
 - `APP_BASE_URL`: URL base pública de la galería (ej. `https://tu-dominio.com`). Para que Mercado Pago active `auto_return` y envíe webhooks automáticamente debe ser `https://`.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_SSL`: servidor SMTP para enviar códigos de verificación de correo (ejemplo con Gmail: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587` y una **Contraseña de aplicación** de Google en `SMTP_PASSWORD`).
+- `RESEND_API_KEY`, `RESEND_FROM` *(opcional)*: alternativa vía API HTTP de Resend en lugar de SMTP.
 
 > **Importante:** Nunca subas `.env`, `data/`, `uploads/`, `static/thumbs/` ni llaves privadas al repositorio. Ya están incluidos en `.gitignore`.
 

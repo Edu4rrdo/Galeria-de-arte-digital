@@ -14,7 +14,7 @@ DB_PATH = os.path.join(DATA_DIR, "gallery.db")
 DEFAULT_SETTINGS = {
     "gallery_name": "Galán Arte Digital",
     "gallery_tagline": "Galería Virtual & Colección Privada",
-    "require_login": "true",
+    "require_login": "false",
     "shipping_flat_mxn": "350",
     "contact_email": "contacto@galeria.local",
 }
@@ -101,6 +101,13 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
         )
 
 
+def _migrate_users_columns(conn: sqlite3.Connection) -> None:
+    """Agrega de forma idempotente email_verified a bases existentes."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "email_verified" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
+
+
 def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
     """Agrega de forma idempotente columnas de pago a bases existentes."""
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
@@ -131,8 +138,23 @@ def init_db() -> None:
                 role TEXT NOT NULL CHECK (role IN ('admin', 'owner', 'cliente')),
                 password_hash TEXT NOT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
+                email_verified INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS email_verifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL,
+                username TEXT NOT NULL,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_email_verifications_email
+                ON email_verifications (email);
 
             CREATE TABLE IF NOT EXISTS artworks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -204,6 +226,7 @@ def init_db() -> None:
             """
         )
 
+        _migrate_users_columns(conn)
         _migrate_orders_columns(conn)
 
         for key, value in DEFAULT_SETTINGS.items():

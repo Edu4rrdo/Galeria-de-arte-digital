@@ -397,6 +397,64 @@ button {
   font-size: 12px;
 }
 
+.auth-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+
+.auth-back-btn:hover {
+  color: var(--ivory);
+  border-color: var(--border);
+}
+
+.otp-intro {
+  margin: 0 0 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.otp-intro strong {
+  color: var(--gold-bright);
+  word-break: break-word;
+}
+
+.otp-input {
+  text-align: center;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.35em;
+  padding: 14px 12px 14px 20px !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.otp-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.otp-info-note {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: rgba(216, 168, 86, 0.12);
+  border: 1px solid rgba(216, 168, 86, 0.35);
+  color: #ecc57a;
+}
+
 /* ---- Topbar ---- */
 .topbar {
   position: sticky;

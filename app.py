@@ -1,10 +1,12 @@
 """Aplicación Flask para Galán Arte Digital — Galería Virtual y E-Commerce."""
 
 import hashlib
+import hmac
 import os
 import re
 import secrets
 import uuid
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import quote
 
@@ -30,6 +32,7 @@ from db import (
     init_db,
     utc_now,
 )
+from mailer import MailerError, is_email_configured, send_verification_email
 from payments_mp import (
     MercadoPagoError,
     create_checkout_order,
@@ -90,7 +93,29 @@ def _role_label(role: str) -> str:
     }.get(role, role)
 
 
+OTP_EXPIRES_MINUTES = 15
+OTP_RESEND_COOLDOWN_SECONDS = 60
+OTP_MAX_ATTEMPTS = 5
+
+
+def _hash_otp(email: str, code: str) -> str:
+    key = app.config["SECRET_KEY"].encode("utf-8")
+    msg = f"{email.strip().lower()}:{code.strip()}".encode("utf-8")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def _parse_utc(ts: str) -> datetime:
+    return datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+
+
+def _fmt_utc(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _serialize_user(row) -> dict:
+    email_verified = True
+    if "email_verified" in row.keys():
+        email_verified = bool(row["email_verified"])
     return {
         "id": row["id"],
         "username": row["username"],
@@ -99,6 +124,7 @@ def _serialize_user(row) -> dict:
         "role": row["role"],
         "role_label": _role_label(row["role"]),
         "is_active": bool(row["is_active"]),
+        "email_verified": email_verified,
         "created_at": row["created_at"],
     }
 
@@ -113,7 +139,7 @@ def _current_user(conn=None):
         close_conn = True
     try:
         row = conn.execute(
-            "SELECT id, username, email, full_name, role, is_active, created_at "
+            "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
             "FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
@@ -317,7 +343,7 @@ def require_gallery_access(fn):
     def wrapper(*args, **kwargs):
         conn = get_conn()
         try:
-            require_login = get_setting(conn, "require_login", "true") == "true"
+            require_login = get_setting(conn, "require_login", "false") == "true"
             if require_login and _current_user(conn) is None:
                 return jsonify({"error": "Acceso privado. Inicia sesión para ver la galería."}), 401
         finally:
@@ -375,6 +401,7 @@ def public_config():
                 "categories": CATEGORIES,
                 "mercadopago_enabled": is_mp_configured(),
                 "mercadopago_sandbox": is_mp_sandbox(),
+                "email_verification_enabled": is_email_configured(),
             }
         )
     finally:
@@ -439,6 +466,14 @@ def auth_register():
     if len(password) < 8:
         return jsonify({"error": "La contraseña debe tener al menos 8 caracteres."}), 400
 
+    if not is_email_configured():
+        return jsonify(
+            {
+                "error": "El envío de códigos por correo aún no está configurado en el servidor "
+                         "(falta configurar SMTP o RESEND_API_KEY en .env)."
+            }
+        ), 503
+
     conn = get_conn()
     try:
         exists = conn.execute(
@@ -448,23 +483,212 @@ def auth_register():
         if exists is not None:
             return jsonify({"error": "Ese usuario o correo ya está registrado."}), 409
 
-        now = utc_now()
+        now_dt = datetime.now(timezone.utc)
+        recent = conn.execute(
+            "SELECT created_at FROM email_verifications WHERE email = ? ORDER BY id DESC LIMIT 1",
+            (email,),
+        ).fetchone()
+        if recent is not None:
+            elapsed = (now_dt - _parse_utc(recent["created_at"])).total_seconds()
+            if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+                wait = int(OTP_RESEND_COOLDOWN_SECONDS - elapsed) + 1
+                return jsonify(
+                    {
+                        "error": f"Espera {wait} segundos antes de solicitar otro código.",
+                        "retry_after": wait,
+                    }
+                ), 429
+
+        code = f"{secrets.randbelow(1000000):06d}"
+        code_hash = _hash_otp(email, code)
         pw_hash = generate_password_hash(password, method="scrypt")
+        now_str = _fmt_utc(now_dt)
+        expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
+        gallery_name = get_setting(conn, "gallery_name", "Galán Arte Digital")
+
+        conn.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
         cur = conn.execute(
             """
-            INSERT INTO users (username, email, full_name, role, password_hash, is_active, created_at)
-            VALUES (?, ?, ?, 'cliente', ?, 1, ?)
+            INSERT INTO email_verifications (
+                email, username, full_name, password_hash, code_hash, attempts, expires_at, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?)
             """,
-            (username, email, full_name, pw_hash, now),
+            (email, username, full_name, pw_hash, code_hash, expires_str, now_str),
         )
+        verif_id = cur.lastrowid
         conn.commit()
+
+        try:
+            send_verification_email(
+                to_email=email,
+                full_name=full_name,
+                code=code,
+                gallery_name=gallery_name,
+                expires_minutes=OTP_EXPIRES_MINUTES,
+            )
+        except MailerError as exc:
+            conn.execute("DELETE FROM email_verifications WHERE id = ?", (verif_id,))
+            conn.commit()
+            return jsonify({"error": str(exc)}), 502
+
+        return jsonify(
+            {
+                "verification_required": True,
+                "email": email,
+                "expires_minutes": OTP_EXPIRES_MINUTES,
+                "cooldown_seconds": OTP_RESEND_COOLDOWN_SECONDS,
+            }
+        ), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/register/verify", methods=["POST"])
+def auth_register_verify():
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email", "")).strip().lower()
+    code = str(data.get("code", "")).strip()
+
+    if not _clean_email(email):
+        return jsonify({"error": "Correo electrónico inválido."}), 400
+    if not re.match(r"^\d{6}$", code):
+        return jsonify({"error": "Ingresa el código numérico de 6 dígitos."}), 400
+
+    conn = get_conn()
+    try:
+        pending = conn.execute(
+            "SELECT * FROM email_verifications WHERE email = ? ORDER BY id DESC LIMIT 1",
+            (email,),
+        ).fetchone()
+        if pending is None:
+            return jsonify({"error": "No hay un código pendiente para este correo. Regístrate nuevamente."}), 404
+
+        now_dt = datetime.now(timezone.utc)
+        if now_dt > _parse_utc(pending["expires_at"]):
+            conn.execute("DELETE FROM email_verifications WHERE id = ?", (pending["id"],))
+            conn.commit()
+            return jsonify({"error": "El código expiró. Solicita uno nuevo."}), 410
+
+        if int(pending["attempts"]) >= OTP_MAX_ATTEMPTS:
+            conn.execute("DELETE FROM email_verifications WHERE id = ?", (pending["id"],))
+            conn.commit()
+            return jsonify({"error": "Demasiados intentos fallidos. Solicita un nuevo código."}), 429
+
+        expected_hash = pending["code_hash"]
+        provided_hash = _hash_otp(email, code)
+        if not hmac.compare_digest(expected_hash, provided_hash):
+            new_attempts = int(pending["attempts"]) + 1
+            if new_attempts >= OTP_MAX_ATTEMPTS:
+                conn.execute("DELETE FROM email_verifications WHERE id = ?", (pending["id"],))
+                conn.commit()
+                return jsonify({"error": "Demasiados intentos fallidos. Solicita un nuevo código."}), 429
+            conn.execute(
+                "UPDATE email_verifications SET attempts = ? WHERE id = ?",
+                (new_attempts, pending["id"]),
+            )
+            conn.commit()
+            remaining = OTP_MAX_ATTEMPTS - new_attempts
+            return jsonify(
+                {"error": f"Código incorrecto. Te quedan {remaining} intento(s)."}
+            ), 400
+
+        exists = conn.execute(
+            "SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?",
+            (pending["username"].lower(), email),
+        ).fetchone()
+        if exists is not None:
+            conn.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
+            conn.commit()
+            return jsonify({"error": "Ese usuario o correo ya fue registrado."}), 409
+
+        now_str = _fmt_utc(now_dt)
+        cur = conn.execute(
+            """
+            INSERT INTO users (
+                username, email, full_name, role, password_hash, is_active, email_verified, created_at
+            )
+            VALUES (?, ?, ?, 'cliente', ?, 1, 1, ?)
+            """,
+            (
+                pending["username"],
+                email,
+                pending["full_name"],
+                pending["password_hash"],
+                now_str,
+            ),
+        )
+        conn.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
+        conn.commit()
+
         user_row = conn.execute(
-            "SELECT id, username, email, full_name, role, is_active, created_at FROM users WHERE id = ?",
+            "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+            "FROM users WHERE id = ?",
             (cur.lastrowid,),
         ).fetchone()
         session.clear()
         session["user_id"] = user_row["id"]
         return jsonify({"authenticated": True, "user": _serialize_user(user_row)}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/register/resend", methods=["POST"])
+def auth_register_resend():
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email", "")).strip().lower()
+    if not _clean_email(email):
+        return jsonify({"error": "Correo electrónico inválido."}), 400
+    if not is_email_configured():
+        return jsonify({"error": "El envío de correos no está configurado en el servidor."}), 503
+
+    conn = get_conn()
+    try:
+        pending = conn.execute(
+            "SELECT * FROM email_verifications WHERE email = ? ORDER BY id DESC LIMIT 1",
+            (email,),
+        ).fetchone()
+        if pending is None:
+            return jsonify({"error": "No hay un registro pendiente para ese correo."}), 404
+
+        now_dt = datetime.now(timezone.utc)
+        elapsed = (now_dt - _parse_utc(pending["created_at"])).total_seconds()
+        if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+            wait = int(OTP_RESEND_COOLDOWN_SECONDS - elapsed) + 1
+            return jsonify(
+                {
+                    "error": f"Espera {wait} segundos para reenviar el código.",
+                    "retry_after": wait,
+                }
+            ), 429
+
+        code = f"{secrets.randbelow(1000000):06d}"
+        code_hash = _hash_otp(email, code)
+        now_str = _fmt_utc(now_dt)
+        expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
+        gallery_name = get_setting(conn, "gallery_name", "Galán Arte Digital")
+
+        try:
+            send_verification_email(
+                to_email=email,
+                full_name=pending["full_name"],
+                code=code,
+                gallery_name=gallery_name,
+                expires_minutes=OTP_EXPIRES_MINUTES,
+            )
+        except MailerError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        conn.execute(
+            """
+            UPDATE email_verifications
+               SET code_hash = ?, attempts = 0, expires_at = ?, created_at = ?
+             WHERE id = ?
+            """,
+            (code_hash, expires_str, now_str, pending["id"]),
+        )
+        conn.commit()
+        return jsonify({"ok": True, "cooldown_seconds": OTP_RESEND_COOLDOWN_SECONDS}), 200
     finally:
         conn.close()
 
