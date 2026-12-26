@@ -13,6 +13,15 @@
       mercadopago_enabled: false,
       mercadopago_sandbox: true,
       email_verification_enabled: false,
+      require_email_verification: false,
+      artist: {
+        name: "Galán",
+        subtitle: "",
+        location: "",
+        quote: "",
+        bio: "",
+        photo_url: "",
+      },
     },
     pendingVerifyEmail: "",
     resendTimer: null,
@@ -218,6 +227,60 @@
     const shortName = name.split(" ")[0] || "Galán";
     document.getElementById("nav-gallery-name").textContent = shortName;
     fillCategorySelects();
+    renderArtistIntro();
+  }
+
+  function renderArtistIntro() {
+    const artist = state.config.artist || {};
+    const nameEl = document.getElementById("artist-name");
+    if (!nameEl) return;
+
+    nameEl.textContent = artist.name || "Galán";
+    const sub = artist.subtitle || "";
+    const loc = artist.location || "";
+    document.getElementById("artist-subtitle").textContent = sub;
+    document.getElementById("artist-location").textContent = loc;
+    document.getElementById("artist-location-sep").classList.toggle("hidden", !(sub && loc));
+
+    const quoteEl = document.getElementById("artist-quote");
+    quoteEl.textContent = artist.quote || "";
+    quoteEl.classList.toggle("hidden", !artist.quote);
+
+    const bioEl = document.getElementById("artist-bio");
+    bioEl.textContent = artist.bio || "";
+    bioEl.classList.toggle("hidden", !artist.bio);
+
+    const imgEl = document.getElementById("artist-photo-img");
+    const phEl = document.getElementById("artist-photo-placeholder");
+    if (artist.photo_url) {
+      imgEl.src = artist.photo_url;
+      imgEl.alt = `Retrato de ${artist.name || "Galán"}`;
+      imgEl.classList.remove("hidden");
+      phEl.classList.add("hidden");
+    } else {
+      imgEl.removeAttribute("src");
+      imgEl.classList.add("hidden");
+      phEl.classList.remove("hidden");
+    }
+
+    const workCount = document.getElementById("artist-work-count");
+    if (workCount && state.artworks.length) {
+      workCount.textContent = String(state.artworks.length);
+    }
+
+    // Sincroniza vista previa en Panel de Gestión
+    const prevImg = document.getElementById("set-artist-photo-preview");
+    const prevEmpty = document.getElementById("set-artist-photo-empty");
+    if (prevImg && prevEmpty) {
+      if (artist.photo_url) {
+        prevImg.src = artist.photo_url;
+        prevImg.classList.remove("hidden");
+        prevEmpty.classList.add("hidden");
+      } else {
+        prevImg.classList.add("hidden");
+        prevEmpty.classList.remove("hidden");
+      }
+    }
   }
 
   function fillCategorySelects() {
@@ -241,8 +304,11 @@
       ? "EXPOSICIÓN PRIVADA"
       : "ACCESO DE COLECCIONISTA";
     const regNote = document.getElementById("reg-email-note");
-    if (regNote) {
-      if (state.config.email_verification_enabled) {
+    const regBtn = document.getElementById("register-submit-btn");
+    const needsOtp = Boolean(state.config.require_email_verification);
+    if (regNote && regBtn) {
+      regBtn.textContent = needsOtp ? "Enviar código de verificación" : "Crear cuenta de coleccionista";
+      if (!needsOtp || state.config.email_verification_enabled) {
         regNote.classList.add("hidden");
       } else {
         regNote.textContent = "El envío de códigos por correo aún no está activado en el servidor (falta configurar SMTP o RESEND_API_KEY en .env).";
@@ -372,6 +438,7 @@
       fillCategorySelects();
     }
     updateCartBadge();
+    renderArtistIntro();
     renderRoomTabs();
     renderVirtualRoom();
     renderCatalogHero();
@@ -900,6 +967,15 @@
       document.getElementById("set-shipping").value = s.shipping_flat_mxn;
       document.getElementById("set-email").value = s.contact_email;
       document.getElementById("set-require-login").checked = Boolean(s.require_login);
+      document.getElementById("set-require-email-otp").checked = Boolean(s.require_email_verification);
+      const art = s.artist || {};
+      document.getElementById("set-artist-name").value = art.name || "";
+      document.getElementById("set-artist-location").value = art.location || "";
+      document.getElementById("set-artist-subtitle").value = art.subtitle || "";
+      document.getElementById("set-artist-quote").value = art.quote || "";
+      document.getElementById("set-artist-bio").value = art.bio || "";
+      state.config.artist = art;
+      renderArtistIntro();
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1038,6 +1114,12 @@
           shipping_flat_mxn: Number(document.getElementById("set-shipping").value),
           contact_email: document.getElementById("set-email").value.trim(),
           require_login: document.getElementById("set-require-login").checked,
+          require_email_verification: document.getElementById("set-require-email-otp").checked,
+          artist_name: document.getElementById("set-artist-name").value.trim(),
+          artist_location: document.getElementById("set-artist-location").value.trim(),
+          artist_subtitle: document.getElementById("set-artist-subtitle").value.trim(),
+          artist_quote: document.getElementById("set-artist-quote").value.trim(),
+          artist_bio: document.getElementById("set-artist-bio").value.trim(),
         },
       });
       state.config = { ...state.config, ...res.settings };
@@ -1200,13 +1282,26 @@
         if (res.verification_required) {
           toast("Te enviamos un código de 6 dígitos a tu correo.", "success");
           showVerifyStep(res.email || email, res.cooldown_seconds || 60);
+        } else if (res.authenticated && res.user) {
+          state.user = res.user;
+          syncAuthUI();
+          await loadArtworks();
+          showAppShell();
+          switchView("gallery");
+          if (state.reopenCartAfterAuth) {
+            state.reopenCartAfterAuth = false;
+            openCart();
+          }
+          toast("¡Cuenta creada correctamente!", "success");
         }
       } catch (err) {
         errEl.textContent = err.message;
         errEl.classList.remove("hidden");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Enviar código de verificación";
+        btn.textContent = state.config.require_email_verification
+          ? "Enviar código de verificación"
+          : "Crear cuenta de coleccionista";
       }
     });
 
@@ -1473,6 +1568,27 @@
     document.getElementById("new-artwork-btn").addEventListener("click", () => openArtworkForm(null));
     document.getElementById("artwork-form").addEventListener("submit", saveArtworkForm);
     document.getElementById("settings-form").addEventListener("submit", saveSettings);
+    document.getElementById("scroll-to-room-btn").addEventListener("click", () => {
+      document.getElementById("virtual-room-anchor").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    document.getElementById("upload-artist-photo-btn").addEventListener("click", async () => {
+      const inp = document.getElementById("set-artist-photo-input");
+      if (!inp.files || !inp.files[0]) {
+        toast("Primero selecciona una imagen.", "error");
+        return;
+      }
+      const fd = new FormData();
+      fd.append("photo", inp.files[0]);
+      try {
+        const res = await api("/api/manage/artist-photo", { method: "POST", body: fd });
+        state.config.artist = res.artist;
+        renderArtistIntro();
+        inp.value = "";
+        toast("Fotografía del artista actualizada.", "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
     document.getElementById("new-user-btn").addEventListener("click", () => openUserForm(null));
     document.getElementById("user-form").addEventListener("submit", saveUserForm);
 

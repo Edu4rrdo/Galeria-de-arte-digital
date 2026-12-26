@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Galán Arte Digital — Galería Virtual y Colección</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -131,7 +134,44 @@
     <main class="main-content">
       <!-- VISTA 1: RECORRIDO VIRTUAL -->
       <section id="view-gallery" class="view active">
-        <div class="gallery-toolbar">
+        <!-- Presentación del Artista -->
+        <article id="artist-intro" class="artist-intro" aria-label="Sobre el artista">
+          <div class="artist-portrait-wrap">
+            <div class="artist-portrait-frame">
+              <img id="artist-photo-img" class="hidden" src="" alt="Retrato del artista">
+              <div id="artist-photo-placeholder" class="artist-photo-placeholder">
+                <div class="artist-monogram-lg">G</div>
+                <span>Retrato del artista</span>
+                <small>Sube la foto desde el Panel de Gestión</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="artist-bio-col">
+            <p class="eyebrow">EL ARTISTA</p>
+            <h1 id="artist-name" class="artist-name">Galán</h1>
+            <p class="artist-subline">
+              <span id="artist-subtitle">Artista plástico · Óleo, acrílico y técnica mixta</span>
+              <span id="artist-location-sep"> · </span>
+              <span id="artist-location">Veracruz, México</span>
+            </p>
+            <blockquote id="artist-quote" class="artist-quote">
+              “Cada lienzo busca detener un instante de luz, emoción y color para habitar contigo.”
+            </blockquote>
+            <p id="artist-bio" class="artist-bio"></p>
+            <div class="artist-stats-line" id="artist-stats-line">
+              <span><strong id="artist-work-count">31</strong> obras en colección</span>
+              <span>Certificado de autenticidad incluido</span>
+              <span>Envío asegurado</span>
+            </div>
+            <div class="artist-actions">
+              <button type="button" id="scroll-to-room-btn" class="btn btn-gold">Iniciar recorrido virtual ↓</button>
+              <button type="button" class="btn btn-outline" data-nav="catalog">Explorar catálogo &amp; tienda</button>
+            </div>
+          </div>
+        </article>
+
+        <div class="gallery-toolbar" id="virtual-room-anchor">
           <div class="room-tabs" id="room-tabs" aria-label="Salas temáticas"></div>
           <div class="wall-picker" aria-label="Acabado de pared">
             <span class="wall-label">Pared:</span>
@@ -334,6 +374,49 @@
               <input id="set-require-login" type="checkbox">
               <span><strong>Acceso privado obligatorio</strong> — requerir inicio de sesión para ver la galería virtual y el catálogo.</span>
             </label>
+            <label class="toggle-row">
+              <input id="set-require-email-otp" type="checkbox">
+              <span><strong>Verificación de correo con código</strong> — exigir código de 6 dígitos al crear cuentas nuevas (requiere SMTP o Resend en <code>.env</code>).</span>
+            </label>
+
+            <hr class="settings-divider">
+            <h3 class="settings-subtitle">Perfil del Artista (Portada)</h3>
+
+            <div class="artist-upload-row">
+              <div class="artist-upload-preview">
+                <img id="set-artist-photo-preview" class="hidden" src="" alt="Vista previa del artista">
+                <div id="set-artist-photo-empty" class="artist-upload-empty">G</div>
+              </div>
+              <div class="field" style="margin:0;flex:1">
+                <label for="set-artist-photo-input">Fotografía del artista (JPG, PNG o WebP)</label>
+                <input id="set-artist-photo-input" type="file" accept=".jpg,.jpeg,.png,.webp">
+                <button type="button" id="upload-artist-photo-btn" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px">Subir fotografía</button>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="set-artist-name">Nombre del artista</label>
+                <input id="set-artist-name" type="text">
+              </div>
+              <div class="field">
+                <label for="set-artist-location">Ubicación</label>
+                <input id="set-artist-location" type="text" placeholder="ej. Veracruz, México">
+              </div>
+            </div>
+            <div class="field">
+              <label for="set-artist-subtitle">Especialidad / subtítulo</label>
+              <input id="set-artist-subtitle" type="text" placeholder="Artista plástico · Óleo, acrílico y técnica mixta">
+            </div>
+            <div class="field">
+              <label for="set-artist-quote">Frase o cita destacada</label>
+              <input id="set-artist-quote" type="text">
+            </div>
+            <div class="field">
+              <label for="set-artist-bio">Biografía / presentación</label>
+              <textarea id="set-artist-bio" rows="4"></textarea>
+            </div>
+
             <button type="submit" class="btn btn-gold">Guardar configuración</button>
           </form>
         </div>

@@ -387,6 +387,36 @@ def health():
     return jsonify({"status": "ok"})
 
 
+def _serialize_artist(settings: dict) -> dict:
+    photo_filename = (settings.get("artist_photo") or "").strip()
+    photo_url = ""
+    if photo_filename:
+        candidate = os.path.join(UPLOADS_DIR, photo_filename)
+        if os.path.isfile(candidate):
+            ver = int(os.path.getmtime(candidate))
+            photo_url = f"/media/artist?v={ver}"
+    return {
+        "name": settings.get("artist_name", "Galán"),
+        "subtitle": settings.get("artist_subtitle", ""),
+        "location": settings.get("artist_location", ""),
+        "quote": settings.get("artist_quote", ""),
+        "bio": settings.get("artist_bio", ""),
+        "photo_url": photo_url,
+    }
+
+
+def _serialize_public_settings(settings: dict) -> dict:
+    return {
+        "gallery_name": settings["gallery_name"],
+        "gallery_tagline": settings["gallery_tagline"],
+        "require_login": settings["require_login"] == "true",
+        "require_email_verification": settings.get("require_email_verification", "false") == "true",
+        "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
+        "contact_email": settings["contact_email"],
+        "artist": _serialize_artist(settings),
+    }
+
+
 @app.route("/api/public-config")
 def public_config():
     conn = get_conn()
@@ -397,11 +427,13 @@ def public_config():
                 "gallery_name": settings["gallery_name"],
                 "gallery_tagline": settings["gallery_tagline"],
                 "require_login": settings["require_login"] == "true",
+                "require_email_verification": settings.get("require_email_verification", "false") == "true",
                 "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
                 "categories": CATEGORIES,
                 "mercadopago_enabled": is_mp_configured(),
                 "mercadopago_sandbox": is_mp_sandbox(),
                 "email_verification_enabled": is_email_configured(),
+                "artist": _serialize_artist(settings),
             }
         )
     finally:
@@ -466,14 +498,6 @@ def auth_register():
     if len(password) < 8:
         return jsonify({"error": "La contraseña debe tener al menos 8 caracteres."}), 400
 
-    if not is_email_configured():
-        return jsonify(
-            {
-                "error": "El envío de códigos por correo aún no está configurado en el servidor "
-                         "(falta configurar SMTP o RESEND_API_KEY en .env)."
-            }
-        ), 503
-
     conn = get_conn()
     try:
         exists = conn.execute(
@@ -482,6 +506,39 @@ def auth_register():
         ).fetchone()
         if exists is not None:
             return jsonify({"error": "Ese usuario o correo ya está registrado."}), 409
+
+        require_otp = get_setting(conn, "require_email_verification", "false") == "true"
+
+        # Registro directo cuando la verificación por correo está desactivada
+        if not require_otp:
+            now_str = _fmt_utc(datetime.now(timezone.utc))
+            pw_hash = generate_password_hash(password, method="scrypt")
+            cur = conn.execute(
+                """
+                INSERT INTO users (
+                    username, email, full_name, role, password_hash, is_active, email_verified, created_at
+                )
+                VALUES (?, ?, ?, 'cliente', ?, 1, 0, ?)
+                """,
+                (username, email, full_name, pw_hash, now_str),
+            )
+            conn.commit()
+            user_row = conn.execute(
+                "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+                "FROM users WHERE id = ?",
+                (cur.lastrowid,),
+            ).fetchone()
+            session.clear()
+            session["user_id"] = user_row["id"]
+            return jsonify({"authenticated": True, "verification_required": False, "user": _serialize_user(user_row)}), 201
+
+        if not is_email_configured():
+            return jsonify(
+                {
+                    "error": "El envío de códigos por correo aún no está configurado en el servidor "
+                             "(falta configurar SMTP o RESEND_API_KEY en .env)."
+                }
+            ), 503
 
         now_dt = datetime.now(timezone.utc)
         recent = conn.execute(
@@ -805,6 +862,21 @@ def toggle_favorite(artwork_id: int):
         return jsonify({"artwork_id": artwork_id, "is_favorite": is_favorite})
     finally:
         conn.close()
+
+
+@app.route("/media/artist")
+def serve_artist_photo():
+    conn = get_conn()
+    try:
+        photo_filename = get_setting(conn, "artist_photo", "").strip()
+    finally:
+        conn.close()
+    if not photo_filename:
+        return jsonify({"error": "Sin foto de artista."}), 404
+    path = _resolve_media_path("uploads", photo_filename)
+    if path is None:
+        return jsonify({"error": "Foto de artista no encontrada."}), 404
+    return send_file(path, conditional=True, max_age=3600)
 
 
 @app.route("/media/<source>/<path:filename>")
@@ -1361,13 +1433,7 @@ def manage_dashboard():
                     "pending_orders": int(order_stats["pending_orders"] or 0),
                     "confirmed_revenue": float(order_stats["confirmed_revenue"] or 0),
                 },
-                "settings": {
-                    "gallery_name": settings["gallery_name"],
-                    "gallery_tagline": settings["gallery_tagline"],
-                    "require_login": settings["require_login"] == "true",
-                    "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
-                    "contact_email": settings["contact_email"],
-                },
+                "settings": _serialize_public_settings(settings),
             }
         )
     finally:
@@ -1632,6 +1698,20 @@ def update_settings():
             updates["gallery_tagline"] = str(data["gallery_tagline"]).strip()[:120]
         if "require_login" in data:
             updates["require_login"] = "true" if _parse_bool(data["require_login"]) else "false"
+        if "require_email_verification" in data:
+            updates["require_email_verification"] = (
+                "true" if _parse_bool(data["require_email_verification"]) else "false"
+            )
+        if "artist_name" in data:
+            updates["artist_name"] = str(data["artist_name"]).strip()[:80] or "Galán"
+        if "artist_subtitle" in data:
+            updates["artist_subtitle"] = str(data["artist_subtitle"]).strip()[:140]
+        if "artist_location" in data:
+            updates["artist_location"] = str(data["artist_location"]).strip()[:100]
+        if "artist_quote" in data:
+            updates["artist_quote"] = str(data["artist_quote"]).strip()[:240]
+        if "artist_bio" in data:
+            updates["artist_bio"] = str(data["artist_bio"]).strip()[:1500]
         if "shipping_flat_mxn" in data:
             try:
                 ship = round(float(data["shipping_flat_mxn"]), 2)
@@ -1654,17 +1734,41 @@ def update_settings():
             )
         conn.commit()
         settings = get_settings(conn)
-        return jsonify(
-            {
-                "settings": {
-                    "gallery_name": settings["gallery_name"],
-                    "gallery_tagline": settings["gallery_tagline"],
-                    "require_login": settings["require_login"] == "true",
-                    "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
-                    "contact_email": settings["contact_email"],
-                }
-            }
+        return jsonify({"settings": _serialize_public_settings(settings)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/artist-photo", methods=["POST"])
+@require_roles("admin", "owner")
+def upload_artist_photo():
+    image_file = request.files.get("photo") or request.files.get("image")
+    if image_file is None or not image_file.filename:
+        return jsonify({"error": "Selecciona una imagen para el retrato del artista."}), 400
+
+    try:
+        saved_filename = _save_uploaded_image(image_file)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    conn = get_conn()
+    try:
+        old_filename = get_setting(conn, "artist_photo", "").strip()
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('artist_photo', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (saved_filename,),
         )
+        conn.commit()
+        if old_filename and old_filename != saved_filename:
+            old_path = os.path.join(UPLOADS_DIR, old_filename)
+            if os.path.isfile(old_path):
+                try:
+                    os.remove(old_path)
+                except OSError:
+                    pass
+        settings = get_settings(conn)
+        return jsonify({"artist": _serialize_artist(settings)})
     finally:
         conn.close()
 
