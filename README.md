@@ -1,1 +1,82 @@
-# Galeria-de-arte-digital
+# Galán Arte Digital — Galería Virtual y E-Commerce
+
+Plantilla inicial de galería de arte virtual inmersiva con tienda en línea integrada, control de acceso por roles (**Administrador**, **Dueño de la Galería** y **Coleccionista / Cliente**) y panel de gestión de obras, precios y pedidos.
+
+## Características Principales
+
+- **Acceso privado con autenticación:** Inicio de sesión y registro de clientes con contraseñas cifradas (`scrypt`) y sesiones `HttpOnly` / `SameSite=Lax`. La visibilidad pública o privada de la galería se puede alternar desde el panel de gestión.
+- **Recorrido Virtual:** Sala museográfica con iluminación cenital, tres acabados de pared seleccionables (*Obsidiana*, *Marfil Museo*, *Piedra Cálida*), navegación por salas temáticas, flechas de teclado, tira de miniaturas y cédula curatorial por obra.
+- **Catálogo & E-Commerce:** Buscador, filtros por categoría y disponibilidad, ordenamiento, favoritos, vista previa **"Ver en ambiente"**, carrito lateral con cálculo de envío en servidor y registro real de pedidos con folio (`GAL-YYYY-NNNN`).
+- **Panel de Gestión (`admin` y `owner`):** Resumen de métricas del catálogo e ingresos, alta/edición/eliminación de obras con subida de imagen validada, administración de pedidos (marcar obras como vendidas o liberarlas al cancelar) y configuración de la galería.
+- **Administración de Cuentas (solo `admin`):** Creación, activación/desactivación, cambio de rol y restablecimiento de contraseñas.
+
+## Roles y Permisos
+
+| Rol | Capacidades |
+| --- | --- |
+| **Administrador (`admin`)** | Acceso total: gestión de obras, pedidos, configuración y administración de cuentas de usuario. |
+| **Dueño de la Galería (`owner`)** | Gestión del catálogo, precios, disponibilidad, subida de nuevas obras, pedidos y configuración general. |
+| **Coleccionista (`cliente`)** | Recorrido virtual, favoritos, carrito, registro de pedidos e historial de compras. |
+
+## Estructura del Proyecto
+
+```text
+├── app.py                 # Servidor Flask y API REST
+├── db.py                  # Esquema SQLite, siembra inicial y helpers
+├── catalog_seed.py        # Catálogo inicial de obras en img/
+├── img/                   # Obras base de la colección
+├── templates/index.html   # Interfaz web SPA
+├── static/css/styles.css  # Estilos editoriales de museo
+├── static/js/app.js       # Lógica del recorrido virtual, tienda y panel
+├── Dockerfile             # Imagen compatible con linux/amd64 y linux/arm64
+├── docker-compose.yml     # Despliegue aislado en 127.0.0.1
+├── requirements.txt       # Dependencias Python
+└── .env.example           # Plantilla de variables de entorno (sin secretos)
+```
+
+## Seguridad y Variables de Entorno
+
+Ninguna credencial se almacena en el código fuente. Copia `.env.example` a `.env` y asigna valores seguros antes de ejecutar la aplicación:
+
+```bash
+cp .env.example .env
+```
+
+Variables requeridas en `.env`:
+
+- `SECRET_KEY`: cadena aleatoria larga (por ejemplo `python -c "import secrets; print(secrets.token_hex(32))"`).
+- `APP_PORT`: puerto local expuesto por Docker Compose (por defecto `3001`).
+- `COOKIE_SECURE`: usa `true` en producción bajo HTTPS y `false` en pruebas locales HTTP.
+- `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_NAME`, `ADMIN_PASSWORD`: cuenta inicial del administrador.
+- `OWNER_USERNAME`, `OWNER_EMAIL`, `OWNER_NAME`, `OWNER_PASSWORD`: cuenta inicial del dueño de la galería.
+
+> **Importante:** Nunca subas `.env`, `data/`, `uploads/`, `static/thumbs/` ni llaves privadas al repositorio. Ya están incluidos en `.gitignore`.
+
+## Ejecución Local
+
+```bash
+pip install -r requirements.txt
+python app.py
+```
+
+La aplicación iniciará en `http://127.0.0.1:8000` (o el puerto definido en `PORT`).
+
+## Despliegue en la Nube con Docker
+
+Compatible con servidores `linux/amd64` y `linux/arm64`:
+
+```bash
+docker compose up -d --build
+```
+
+El contenedor expone el servicio únicamente en `127.0.0.1:${APP_PORT:-3001}` para ser publicado detrás de un proxy inverso con HTTPS automático.
+
+Los datos persistentes se conservan en los volúmenes:
+
+- `./data` — Base de datos SQLite (`gallery.db`)
+- `./uploads` — Imágenes subidas desde el panel de gestión
+- `./static/thumbs` — Caché de miniaturas optimizadas
+
+## Estado de Plantilla
+
+El flujo de pago en el carrito funciona como simulación/reserva de pedido para validar el diseño y la experiencia de compra. Posteriormente se puede conectar una pasarela real (Stripe, Mercado Pago, etc.).

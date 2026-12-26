@@ -1,0 +1,1198 @@
+(() => {
+  "use strict";
+
+  const state = {
+    config: {
+      gallery_name: "Galán Arte Digital",
+      gallery_tagline: "Galería Virtual & Colección Privada",
+      require_login: true,
+      shipping_flat_mxn: 350,
+      categories: [],
+    },
+    user: null,
+    artworks: [],
+    roomName: "Todas las Salas",
+    roomIndex: 0,
+    wall: "obsidian",
+    cart: loadCart(),
+    detailArtwork: null,
+    activeView: "gallery",
+    manageTab: "overview",
+    manageUsers: [],
+    manageOrders: [],
+    editingUserId: null,
+  };
+
+  function loadCart() {
+    try {
+      const raw = localStorage.getItem("galan_cart");
+      const parsed = JSON.parse(raw || "[]");
+      return Array.isArray(parsed) ? parsed.filter((x) => Number.isInteger(x)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCart() {
+    localStorage.setItem("galan_cart", JSON.stringify(state.cart));
+    updateCartBadge();
+  }
+
+  function fmtMXN(value) {
+    return new Intl.NumberFormat("es-MX", {
+      style: "currency",
+      currency: "MXN",
+      maximumFractionDigits: 0,
+    }).format(Number(value || 0));
+  }
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function toast(message, type = "info") {
+    const container = document.getElementById("toast-container");
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transition = "opacity 0.25s ease";
+      setTimeout(() => el.remove(), 260);
+    }, 3200);
+  }
+
+  async function api(url, options = {}) {
+    const headers = options.headers ? { ...options.headers } : {};
+    if (options.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(options.json);
+      delete options.json;
+    }
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      ...options,
+      headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || `Error HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function isManager() {
+    return state.user && (state.user.role === "admin" || state.user.role === "owner");
+  }
+
+  function isAdmin() {
+    return state.user && state.user.role === "admin";
+  }
+
+  // ---- Bootstrap ----
+  async function init() {
+    bindEvents();
+    try {
+      state.config = await api("/api/public-config");
+    } catch {
+      // Keep defaults
+    }
+    applyBranding();
+
+    try {
+      const me = await api("/api/auth/me");
+      state.user = me.authenticated ? me.user : null;
+    } catch {
+      state.user = null;
+    }
+
+    syncAuthUI();
+
+    if (state.user || !state.config.require_login) {
+      await loadArtworks();
+      showAppShell();
+      switchView(state.activeView);
+    } else {
+      showAuthGate();
+    }
+  }
+
+  function applyBranding() {
+    const name = state.config.gallery_name || "Galán Arte Digital";
+    document.title = `${name} — Galería Virtual y Colección`;
+    document.getElementById("auth-gallery-name").textContent = name;
+    document.getElementById("auth-gallery-tagline").textContent = state.config.gallery_tagline || "";
+    const shortName = name.split(" ")[0] || "Galán";
+    document.getElementById("nav-gallery-name").textContent = shortName;
+    fillCategorySelects();
+  }
+
+  function fillCategorySelects() {
+    const cats = state.config.categories || [];
+    const filterSel = document.getElementById("catalog-category");
+    const prevFilter = filterSel.value;
+    filterSel.innerHTML = `<option value="Todas">Todas las categorías</option>` +
+      cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    if (cats.includes(prevFilter)) filterSel.value = prevFilter;
+
+    const formSel = document.getElementById("af-category");
+    formSel.innerHTML = cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  }
+
+  function showAuthGate() {
+    document.getElementById("auth-gate").classList.remove("hidden");
+    document.getElementById("app-shell").classList.add("hidden");
+  }
+
+  function showAppShell() {
+    document.getElementById("auth-gate").classList.add("hidden");
+    document.getElementById("app-shell").classList.remove("hidden");
+  }
+
+  function syncAuthUI() {
+    const userPill = document.getElementById("user-pill");
+    const logoutBtn = document.getElementById("logout-btn");
+    const loginOpenBtn = document.getElementById("login-open-btn");
+    const manageBtn = document.getElementById("nav-manage-btn");
+    const ordersBtn = document.getElementById("nav-orders-btn");
+    const usersTab = document.getElementById("manage-users-tab");
+
+    if (state.user) {
+      userPill.classList.remove("hidden");
+      document.getElementById("user-name").textContent = state.user.full_name;
+      document.getElementById("user-role-badge").textContent = state.user.role_label;
+      logoutBtn.classList.remove("hidden");
+      loginOpenBtn.classList.add("hidden");
+      ordersBtn.classList.remove("hidden");
+      manageBtn.classList.toggle("hidden", !isManager());
+      usersTab.classList.toggle("hidden", !isAdmin());
+    } else {
+      userPill.classList.add("hidden");
+      logoutBtn.classList.add("hidden");
+      loginOpenBtn.classList.remove("hidden");
+      ordersBtn.classList.add("hidden");
+      manageBtn.classList.add("hidden");
+      usersTab.classList.add("hidden");
+    }
+    updateCartBadge();
+  }
+
+  function updateCartBadge() {
+    const validIds = state.artworks.length
+      ? state.cart.filter((id) => state.artworks.some((a) => a.id === id && a.status === "disponible"))
+      : state.cart;
+    if (state.artworks.length && validIds.length !== state.cart.length) {
+      state.cart = validIds;
+      localStorage.setItem("galan_cart", JSON.stringify(state.cart));
+    }
+    const badge = document.getElementById("cart-count");
+    badge.textContent = String(state.cart.length);
+    badge.classList.toggle("hidden", state.cart.length === 0);
+  }
+
+  // ---- Navigation ----
+  function switchView(viewName) {
+    if (viewName === "manage" && !isManager()) viewName = "gallery";
+    if (viewName === "orders" && !state.user) {
+      showAuthGate();
+      return;
+    }
+    state.activeView = viewName;
+    document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+    document.getElementById(`view-${viewName}`).classList.add("active");
+    document.querySelectorAll(".topbar-nav .nav-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.nav === viewName);
+    });
+
+    if (viewName === "gallery") renderVirtualRoom();
+    if (viewName === "catalog") renderCatalog();
+    if (viewName === "orders") loadMyOrders();
+    if (viewName === "manage") loadManageView();
+  }
+
+  // ---- Data Loading ----
+  async function loadArtworks() {
+    const data = await api("/api/artworks?sort=curated");
+    state.artworks = data.artworks || [];
+    if (data.categories) {
+      state.config.categories = data.categories;
+      fillCategorySelects();
+    }
+    updateCartBadge();
+    renderRoomTabs();
+    renderVirtualRoom();
+    renderCatalogHero();
+    renderCatalog();
+  }
+
+  // ---- Virtual Gallery Room ----
+  function getRoomArtworks() {
+    if (state.roomName === "Todas las Salas") return state.artworks;
+    if (state.roomName === "Obras Destacadas") return state.artworks.filter((a) => a.featured);
+    return state.artworks.filter((a) => a.category === state.roomName);
+  }
+
+  function renderRoomTabs() {
+    const tabs = ["Todas las Salas", "Obras Destacadas", ...(state.config.categories || [])];
+    const container = document.getElementById("room-tabs");
+    container.innerHTML = tabs
+      .map(
+        (t) =>
+          `<button class="room-tab ${t === state.roomName ? "active" : ""}" data-room="${esc(t)}">${esc(t)}</button>`
+      )
+      .join("");
+  }
+
+  function renderVirtualRoom() {
+    const list = getRoomArtworks();
+    const imgEl = document.getElementById("exhibit-img");
+    const strip = document.getElementById("thumb-strip");
+
+    if (!list.length) {
+      document.getElementById("exhibit-title").textContent = "Sala sin obras";
+      document.getElementById("exhibit-desc").textContent = "No hay piezas asignadas a esta sala todavía.";
+      document.getElementById("exhibit-counter").textContent = "00 / 00";
+      imgEl.removeAttribute("src");
+      strip.innerHTML = "";
+      return;
+    }
+
+    if (state.roomIndex >= list.length) state.roomIndex = 0;
+    if (state.roomIndex < 0) state.roomIndex = list.length - 1;
+
+    const art = list[state.roomIndex];
+    imgEl.src = art.thumb_url;
+    imgEl.alt = art.title;
+
+    document.getElementById("exhibit-counter").textContent =
+      `${String(state.roomIndex + 1).padStart(2, "0")} / ${String(list.length).padStart(2, "0")}`;
+    const statusEl = document.getElementById("exhibit-status");
+    statusEl.className = `status-badge ${art.status}`;
+    statusEl.textContent = art.status;
+    document.getElementById("exhibit-category").textContent = art.category;
+    document.getElementById("exhibit-title").textContent = art.title;
+    document.getElementById("exhibit-meta").textContent = `${art.dimensions} · ${art.technique}`;
+    document.getElementById("exhibit-desc").textContent = art.description;
+    document.getElementById("exhibit-price").textContent = fmtMXN(art.price_mxn);
+
+    const favBtn = document.getElementById("exhibit-fav-btn");
+    favBtn.classList.toggle("active", Boolean(art.is_favorite));
+
+    const addBtn = document.getElementById("exhibit-add-btn");
+    const inCart = state.cart.includes(art.id);
+    if (art.status !== "disponible") {
+      addBtn.disabled = true;
+      addBtn.textContent = art.status === "vendida" ? "Obra vendida" : "Obra reservada";
+    } else if (inCart) {
+      addBtn.disabled = false;
+      addBtn.textContent = "En el carrito";
+    } else {
+      addBtn.disabled = false;
+      addBtn.textContent = "Agregar al carrito";
+    }
+
+    strip.innerHTML = list
+      .map(
+        (item, idx) => `
+        <button class="thumb-item ${idx === state.roomIndex ? "active" : ""}" data-thumb-idx="${idx}" title="${esc(item.title)}">
+          <img src="${item.thumb_url}" alt="${esc(item.title)}" loading="lazy">
+        </button>`
+      )
+      .join("");
+
+    const activeThumb = strip.querySelector(".thumb-item.active");
+    if (activeThumb) {
+      activeThumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    }
+  }
+
+  function stepRoom(delta) {
+    const list = getRoomArtworks();
+    if (!list.length) return;
+    state.roomIndex = (state.roomIndex + delta + list.length) % list.length;
+    renderVirtualRoom();
+  }
+
+  // ---- Catalog & E-Commerce ----
+  function renderCatalogHero() {
+    const featured = state.artworks.find((a) => a.featured) || state.artworks[0];
+    if (!featured) return;
+    document.getElementById("hero-art-img").src = featured.thumb_url;
+    document.getElementById("hero-art-img").alt = featured.title;
+    document.getElementById("hero-art-title").textContent = featured.title;
+    document.getElementById("hero-art-price").textContent = fmtMXN(featured.price_mxn);
+    document.getElementById("hero-featured-btn").onclick = () => openArtworkDetail(featured.id);
+    document.getElementById("catalog-hero-art").onclick = () => openArtworkDetail(featured.id);
+  }
+
+  function getFilteredCatalog() {
+    const q = document.getElementById("catalog-search").value.trim().toLowerCase();
+    const cat = document.getElementById("catalog-category").value;
+    const st = document.getElementById("catalog-status").value;
+    const sort = document.getElementById("catalog-sort").value;
+
+    let items = state.artworks.filter((a) => {
+      if (cat && cat !== "Todas" && a.category !== cat) return false;
+      if (st && a.status !== st) return false;
+      if (q) {
+        const hay = `${a.title} ${a.dimensions} ${a.technique} ${a.category} ${a.description}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    items = [...items];
+    if (sort === "price_asc") items.sort((a, b) => a.price_mxn - b.price_mxn);
+    else if (sort === "price_desc") items.sort((a, b) => b.price_mxn - a.price_mxn);
+    else if (sort === "title_asc") items.sort((a, b) => a.title.localeCompare(b.title, "es"));
+    else if (sort === "newest") items.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "") || b.id - a.id);
+    else items.sort((a, b) => (b.featured - a.featured) || (a.display_order - b.display_order) || (a.id - b.id));
+
+    return items;
+  }
+
+  function renderCatalog() {
+    const items = getFilteredCatalog();
+    const availableCount = items.filter((i) => i.status === "disponible").length;
+    document.getElementById("catalog-count-label").textContent =
+      `Mostrando ${items.length} obra${items.length === 1 ? "" : "s"} (${availableCount} disponible${availableCount === 1 ? "" : "s"})`;
+
+    const grid = document.getElementById("catalog-grid");
+    if (!items.length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1">No se encontraron obras con esos filtros.</div>`;
+      return;
+    }
+
+    grid.innerHTML = items
+      .map((art) => {
+        const inCart = state.cart.includes(art.id);
+        const btnLabel =
+          art.status !== "disponible"
+            ? art.status === "vendida" ? "Vendida" : "Reservada"
+            : inCart ? "En carrito" : "Agregar";
+        return `
+        <article class="art-card">
+          <div class="art-card-media" data-open-art="${art.id}">
+            <img src="${art.thumb_url}" alt="${esc(art.title)}" loading="lazy">
+            <div class="art-card-badges">
+              <span class="status-badge ${art.status}">${art.status}</span>
+              <button class="icon-btn fav-btn ${art.is_favorite ? "active" : ""}" data-fav-art="${art.id}" title="Favorito" aria-label="Favorito">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+              </button>
+            </div>
+          </div>
+          <div class="art-card-body">
+            <p class="art-card-cat">${esc(art.category)}</p>
+            <h3 class="art-card-title" data-open-art="${art.id}">${esc(art.title)}</h3>
+            <p class="art-card-meta">${esc(art.dimensions)} · ${esc(art.technique)}</p>
+            <div class="art-card-footer">
+              <span class="art-card-price">${fmtMXN(art.price_mxn)}</span>
+              <button class="btn ${art.status === "disponible" ? "btn-gold" : "btn-ghost"} btn-sm"
+                data-add-cart="${art.id}" ${art.status !== "disponible" ? "disabled" : ""}>
+                ${btnLabel}
+              </button>
+            </div>
+          </div>
+        </article>`;
+      })
+      .join("");
+  }
+
+  // ---- Artwork Detail Modal ----
+  function openArtworkDetail(artworkId) {
+    const art = state.artworks.find((a) => a.id === artworkId);
+    if (!art) return;
+    state.detailArtwork = art;
+
+    document.getElementById("modal-art-img").src = art.image_url;
+    document.getElementById("modal-art-img").alt = art.title;
+    document.getElementById("modal-room-img").src = art.thumb_url;
+    document.getElementById("modal-room-img").alt = art.title;
+    document.getElementById("modal-art-category").textContent = art.category;
+    const st = document.getElementById("modal-art-status");
+    st.className = `status-badge ${art.status}`;
+    st.textContent = art.status;
+    document.getElementById("modal-art-title").textContent = art.title;
+    document.getElementById("modal-art-artist").textContent = `Obra original de ${art.artist}`;
+    document.getElementById("modal-art-desc").textContent = art.description;
+    document.getElementById("modal-art-dimensions").textContent = art.dimensions;
+    document.getElementById("modal-art-technique").textContent = art.technique;
+    document.getElementById("modal-art-shipping").textContent =
+      `Empaque asegurado (${fmtMXN(state.config.shipping_flat_mxn)})`;
+    document.getElementById("modal-art-price").textContent = fmtMXN(art.price_mxn);
+
+    const addBtn = document.getElementById("modal-art-add-btn");
+    if (art.status !== "disponible") {
+      addBtn.disabled = true;
+      addBtn.textContent = art.status === "vendida" ? "Obra vendida" : "Obra reservada";
+    } else if (state.cart.includes(art.id)) {
+      addBtn.disabled = false;
+      addBtn.textContent = "Ver carrito";
+    } else {
+      addBtn.disabled = false;
+      addBtn.textContent = "Agregar al carrito";
+    }
+
+    document.getElementById("modal-art-fav-btn").textContent =
+      art.is_favorite ? "Quitar de favoritos" : "Guardar favorito";
+
+    setDetailVisualMode("original");
+    openModal("artwork-modal");
+  }
+
+  function setDetailVisualMode(mode) {
+    document.querySelectorAll(".mode-tab").forEach((t) => {
+      t.classList.toggle("active", t.dataset.visualMode === mode);
+    });
+    document.getElementById("detail-view-original").classList.toggle("hidden", mode !== "original");
+    document.getElementById("detail-view-room").classList.toggle("hidden", mode !== "room");
+  }
+
+  // ---- Favorites ----
+  async function toggleFavorite(artworkId) {
+    if (!state.user) {
+      toast("Inicia sesión para guardar obras favoritas.", "error");
+      showAuthGate();
+      return;
+    }
+    try {
+      const res = await api(`/api/favorites/${artworkId}`, { method: "POST" });
+      const art = state.artworks.find((a) => a.id === artworkId);
+      if (art) art.is_favorite = res.is_favorite;
+      toast(res.is_favorite ? "Obra guardada en favoritos." : "Obra removida de favoritos.", "success");
+      renderVirtualRoom();
+      renderCatalog();
+      if (state.detailArtwork && state.detailArtwork.id === artworkId) {
+        document.getElementById("modal-art-fav-btn").textContent =
+          res.is_favorite ? "Quitar de favoritos" : "Guardar favorito";
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  // ---- Cart & Checkout ----
+  function addToCart(artworkId) {
+    const art = state.artworks.find((a) => a.id === artworkId);
+    if (!art || art.status !== "disponible") {
+      toast("Esta obra no está disponible.", "error");
+      return;
+    }
+    if (state.cart.includes(artworkId)) {
+      openCart();
+      return;
+    }
+    state.cart.push(artworkId);
+    saveCart();
+    toast(`“${art.title}” agregada al carrito.`, "success");
+    renderVirtualRoom();
+    renderCatalog();
+  }
+
+  function removeFromCart(artworkId) {
+    state.cart = state.cart.filter((id) => id !== artworkId);
+    saveCart();
+    renderCart();
+    renderVirtualRoom();
+    renderCatalog();
+  }
+
+  function openCart() {
+    document.getElementById("cart-success").classList.add("hidden");
+    document.getElementById("checkout-error").classList.add("hidden");
+    if (state.user) {
+      const nameInput = document.getElementById("co-name");
+      if (!nameInput.value) nameInput.value = state.user.full_name;
+    }
+    renderCart();
+    document.getElementById("cart-drawer").classList.remove("hidden");
+  }
+
+  function closeCart() {
+    document.getElementById("cart-drawer").classList.add("hidden");
+  }
+
+  function renderCart() {
+    const itemsEl = document.getElementById("cart-items");
+    const summaryEl = document.getElementById("cart-summary");
+    const selected = state.cart
+      .map((id) => state.artworks.find((a) => a.id === id))
+      .filter(Boolean);
+
+    if (!selected.length) {
+      itemsEl.innerHTML = `<div class="empty-state">Tu carrito está vacío.<br>Explora el recorrido virtual o el catálogo para seleccionar obras.</div>`;
+      summaryEl.classList.add("hidden");
+      return;
+    }
+
+    itemsEl.innerHTML = selected
+      .map(
+        (art) => `
+        <div class="cart-item">
+          <img src="${art.thumb_url}" alt="${esc(art.title)}">
+          <div>
+            <h4>${esc(art.title)}</h4>
+            <p>${esc(art.dimensions)}</p>
+            <div class="cart-item-price">${fmtMXN(art.price_mxn)}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-remove-cart="${art.id}">Quitar</button>
+        </div>`
+      )
+      .join("");
+
+    const subtotal = selected.reduce((sum, a) => sum + Number(a.price_mxn), 0);
+    const shipping = Number(state.config.shipping_flat_mxn || 0);
+    document.getElementById("cart-subtotal").textContent = fmtMXN(subtotal);
+    document.getElementById("cart-shipping").textContent = fmtMXN(shipping);
+    document.getElementById("cart-total").textContent = fmtMXN(subtotal + shipping);
+    summaryEl.classList.remove("hidden");
+  }
+
+  async function submitCheckout(e) {
+    e.preventDefault();
+    const errEl = document.getElementById("checkout-error");
+    errEl.classList.add("hidden");
+
+    if (!state.user) {
+      closeCart();
+      showAuthGate();
+      toast("Inicia sesión para completar tu pedido.", "error");
+      return;
+    }
+
+    try {
+      const res = await api("/api/orders", {
+        method: "POST",
+        json: {
+          artwork_ids: state.cart,
+          customer_name: document.getElementById("co-name").value.trim(),
+          customer_phone: document.getElementById("co-phone").value.trim(),
+          shipping_address: document.getElementById("co-address").value.trim(),
+          payment_method: document.getElementById("co-payment").value,
+          notes: document.getElementById("co-notes").value.trim(),
+        },
+      });
+      state.cart = [];
+      saveCart();
+      await loadArtworks();
+
+      document.getElementById("cart-items").innerHTML = "";
+      document.getElementById("cart-summary").classList.add("hidden");
+      document.getElementById("success-order-code").textContent = res.order.order_code;
+      document.getElementById("success-order-total").textContent = fmtMXN(res.order.total_mxn);
+      document.getElementById("cart-success").classList.remove("hidden");
+      document.getElementById("checkout-form").reset();
+      toast(`Pedido ${res.order.order_code} registrado.`, "success");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  }
+
+  // ---- My Orders ----
+  async function loadMyOrders() {
+    const wrap = document.getElementById("my-orders-list");
+    wrap.innerHTML = `<div class="muted">Cargando pedidos…</div>`;
+    try {
+      const res = await api("/api/orders/mine");
+      const orders = res.orders || [];
+      if (!orders.length) {
+        wrap.innerHTML = `<div class="empty-state">Aún no has realizado pedidos.</div>`;
+        return;
+      }
+      wrap.innerHTML = orders.map((o) => renderOrderCard(o, false)).join("");
+    } catch (err) {
+      wrap.innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderOrderCard(order, allowManage) {
+    const statusOptions = ["pendiente", "confirmado", "enviado", "entregado", "cancelado"];
+    return `
+      <div class="order-card">
+        <div class="order-card-head">
+          <div>
+            <span class="order-code">${esc(order.order_code)}</span>
+            <span class="status-badge ${order.status}">${order.status}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <strong>${fmtMXN(order.total_mxn)}</strong>
+            ${
+              allowManage
+                ? `<select class="toolbar-input" style="width:auto;padding:6px 10px" data-order-status="${order.id}">
+                    ${statusOptions.map((s) => `<option value="${s}" ${s === order.status ? "selected" : ""}>${s}</option>`).join("")}
+                   </select>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="order-items-mini">
+          ${order.items
+            .map(
+              (it) => `<div class="order-item-row">
+                <span>${esc(it.title)} <span class="muted">(${esc(it.dimensions)})</span></span>
+                <span>${fmtMXN(it.price_mxn)}</span>
+              </div>`
+            )
+            .join("")}
+        </div>
+        <div class="order-card-foot">
+          <span><strong>${esc(order.customer_name)}</strong> · ${esc(order.customer_phone)} · ${esc(order.shipping_address)}</span>
+          <span>${esc(order.payment_method)} · ${esc(order.created_at)}</span>
+        </div>
+      </div>`;
+  }
+
+  // ---- Management Panel ----
+  async function loadManageView() {
+    switchManageTab(state.manageTab);
+  }
+
+  async function switchManageTab(tab) {
+    if (tab === "users" && !isAdmin()) tab = "overview";
+    state.manageTab = tab;
+    document.querySelectorAll(".manage-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.manageTab === tab);
+    });
+    document.querySelectorAll(".manage-pane").forEach((p) => {
+      p.classList.toggle("active", p.id === `manage-pane-${tab}`);
+    });
+
+    if (tab === "overview" || tab === "settings") await loadDashboardAndSettings();
+    if (tab === "artworks") renderManageArtworks();
+    if (tab === "orders") await loadManageOrders();
+    if (tab === "users" && isAdmin()) await loadAdminUsers();
+  }
+
+  async function loadDashboardAndSettings() {
+    try {
+      const data = await api("/api/manage/dashboard");
+      const m = data.metrics;
+      document.getElementById("kpi-grid").innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-label">Obras en catálogo</div>
+          <div class="kpi-value">${m.total_artworks}</div>
+          <div class="kpi-sub">${m.available_count} disponibles · ${m.reserved_count} reservadas · ${m.sold_count} vendidas</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Valor disponible</div>
+          <div class="kpi-value">${fmtMXN(m.available_value)}</div>
+          <div class="kpi-sub">Total colección: ${fmtMXN(m.catalog_value)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Pedidos</div>
+          <div class="kpi-value">${m.total_orders}</div>
+          <div class="kpi-sub">${m.pending_orders} pendientes de confirmar</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Ingresos confirmados</div>
+          <div class="kpi-value">${fmtMXN(m.confirmed_revenue)}</div>
+          <div class="kpi-sub">Pedidos confirmados, enviados y entregados</div>
+        </div>`;
+
+      const s = data.settings;
+      document.getElementById("set-name").value = s.gallery_name;
+      document.getElementById("set-tagline").value = s.gallery_tagline;
+      document.getElementById("set-shipping").value = s.shipping_flat_mxn;
+      document.getElementById("set-email").value = s.contact_email;
+      document.getElementById("set-require-login").checked = Boolean(s.require_login);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderManageArtworks() {
+    const q = document.getElementById("manage-art-search").value.trim().toLowerCase();
+    const list = state.artworks.filter((a) => {
+      if (!q) return true;
+      return `${a.title} ${a.category} ${a.dimensions} ${a.status}`.toLowerCase().includes(q);
+    });
+    const tbody = document.getElementById("manage-artworks-tbody");
+    tbody.innerHTML = list
+      .map(
+        (a) => `
+        <tr>
+          <td>
+            <div class="table-art-cell">
+              <img class="table-thumb" src="${a.thumb_url}" alt="">
+              <div><strong>${esc(a.title)}</strong><div class="muted" style="font-size:11px">${esc(a.technique)}</div></div>
+            </div>
+          </td>
+          <td>${esc(a.category)}</td>
+          <td>${esc(a.dimensions)}</td>
+          <td><strong>${fmtMXN(a.price_mxn)}</strong></td>
+          <td><span class="status-badge ${a.status}">${a.status}</span></td>
+          <td>${a.featured ? "Sí" : "No"}</td>
+          <td>
+            <div class="table-actions">
+              <button class="btn btn-outline btn-sm" data-edit-art="${a.id}">Editar</button>
+              <button class="btn btn-danger btn-sm" data-del-art="${a.id}">Eliminar</button>
+            </div>
+          </td>
+        </tr>`
+      )
+      .join("");
+  }
+
+  function openArtworkForm(art = null) {
+    document.getElementById("af-error").classList.add("hidden");
+    document.getElementById("artwork-form").reset();
+    document.getElementById("af-id").value = art ? art.id : "";
+    document.getElementById("art-form-heading").textContent = art ? "Editar obra" : "Nueva obra";
+    document.getElementById("af-title").value = art ? art.title : "";
+    document.getElementById("af-dimensions").value = art ? art.dimensions : "";
+    document.getElementById("af-price").value = art ? art.price_mxn : "";
+    document.getElementById("af-category").value = art ? art.category : (state.config.categories[0] || "");
+    document.getElementById("af-status").value = art ? art.status : "disponible";
+    document.getElementById("af-technique").value = art ? art.technique : "Óleo sobre lienzo";
+    document.getElementById("af-artist").value = art ? art.artist : "Galán";
+    document.getElementById("af-description").value = art ? art.description : "";
+    document.getElementById("af-featured").checked = Boolean(art && art.featured);
+    openModal("artwork-form-modal");
+  }
+
+  async function saveArtworkForm(e) {
+    e.preventDefault();
+    const errEl = document.getElementById("af-error");
+    errEl.classList.add("hidden");
+
+    const id = document.getElementById("af-id").value;
+    const fd = new FormData();
+    fd.append("title", document.getElementById("af-title").value.trim());
+    fd.append("dimensions", document.getElementById("af-dimensions").value.trim());
+    fd.append("price_mxn", document.getElementById("af-price").value);
+    fd.append("category", document.getElementById("af-category").value);
+    fd.append("status", document.getElementById("af-status").value);
+    fd.append("technique", document.getElementById("af-technique").value.trim());
+    fd.append("artist", document.getElementById("af-artist").value.trim());
+    fd.append("description", document.getElementById("af-description").value.trim());
+    fd.append("featured", document.getElementById("af-featured").checked ? "true" : "false");
+
+    const fileInput = document.getElementById("af-image");
+    if (fileInput.files && fileInput.files[0]) {
+      fd.append("image", fileInput.files[0]);
+    } else if (!id) {
+      errEl.textContent = "Debes seleccionar una imagen para la nueva obra.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
+    try {
+      if (id) {
+        await api(`/api/manage/artworks/${id}`, { method: "PUT", body: fd });
+        toast("Obra actualizada.", "success");
+      } else {
+        await api("/api/manage/artworks", { method: "POST", body: fd });
+        toast("Obra agregada al catálogo.", "success");
+      }
+      closeModal("artwork-form-modal");
+      await loadArtworks();
+      renderManageArtworks();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  }
+
+  async function deleteArtwork(artworkId) {
+    const art = state.artworks.find((a) => a.id === artworkId);
+    if (!art) return;
+    if (!confirm(`¿Seguro que deseas eliminar “${art.title}”?`)) return;
+    try {
+      await api(`/api/manage/artworks/${artworkId}`, { method: "DELETE" });
+      toast("Obra eliminada.", "success");
+      await loadArtworks();
+      renderManageArtworks();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function loadManageOrders() {
+    const wrap = document.getElementById("manage-orders-list");
+    try {
+      const res = await api("/api/manage/orders");
+      state.manageOrders = res.orders || [];
+      if (!state.manageOrders.length) {
+        wrap.innerHTML = `<div class="empty-state">Todavía no hay pedidos registrados.</div>`;
+        return;
+      }
+      wrap.innerHTML = state.manageOrders.map((o) => renderOrderCard(o, true)).join("");
+    } catch (err) {
+      wrap.innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+    }
+  }
+
+  async function saveSettings(e) {
+    e.preventDefault();
+    try {
+      const res = await api("/api/manage/settings", {
+        method: "PUT",
+        json: {
+          gallery_name: document.getElementById("set-name").value.trim(),
+          gallery_tagline: document.getElementById("set-tagline").value.trim(),
+          shipping_flat_mxn: Number(document.getElementById("set-shipping").value),
+          contact_email: document.getElementById("set-email").value.trim(),
+          require_login: document.getElementById("set-require-login").checked,
+        },
+      });
+      state.config = { ...state.config, ...res.settings };
+      applyBranding();
+      toast("Configuración guardada.", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  // ---- Admin Users ----
+  async function loadAdminUsers() {
+    try {
+      const res = await api("/api/admin/users");
+      state.manageUsers = res.users || [];
+      const tbody = document.getElementById("manage-users-tbody");
+      tbody.innerHTML = state.manageUsers
+        .map(
+          (u) => `
+          <tr>
+            <td><strong>${esc(u.full_name)}</strong></td>
+            <td>${esc(u.username)}</td>
+            <td>${esc(u.email)}</td>
+            <td><span class="role-badge">${esc(u.role_label)}</span></td>
+            <td><span class="status-badge ${u.is_active ? "disponible" : "cancelado"}">${u.is_active ? "Activa" : "Inactiva"}</span></td>
+            <td><button class="btn btn-outline btn-sm" data-edit-user="${u.id}">Editar</button></td>
+          </tr>`
+        )
+        .join("");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function openUserForm(user = null) {
+    state.editingUserId = user ? user.id : null;
+    document.getElementById("uf-error").classList.add("hidden");
+    document.getElementById("user-form").reset();
+    document.getElementById("uf-id").value = user ? user.id : "";
+    document.getElementById("user-form-heading").textContent = user ? "Editar usuario" : "Nuevo usuario";
+    document.getElementById("uf-name").value = user ? user.full_name : "";
+    document.getElementById("uf-username").value = user ? user.username : "";
+    document.getElementById("uf-email").value = user ? user.email : "";
+    document.getElementById("uf-role").value = user ? user.role : "cliente";
+    document.getElementById("uf-active").checked = user ? Boolean(user.is_active) : true;
+    document.getElementById("uf-ident-row").classList.toggle("hidden", Boolean(user));
+    document.getElementById("uf-username").required = !user;
+    document.getElementById("uf-email").required = !user;
+    document.getElementById("uf-password").required = !user;
+    document.getElementById("uf-password-label").textContent = user
+      ? "Nueva contraseña (opcional)"
+      : "Contraseña (mín. 8 caracteres)";
+    document.getElementById("uf-active-row").classList.toggle("hidden", !user);
+    openModal("user-form-modal");
+  }
+
+  async function saveUserForm(e) {
+    e.preventDefault();
+    const errEl = document.getElementById("uf-error");
+    errEl.classList.add("hidden");
+
+    const id = document.getElementById("uf-id").value;
+    const payload = {
+      full_name: document.getElementById("uf-name").value.trim(),
+      role: document.getElementById("uf-role").value,
+    };
+    const pw = document.getElementById("uf-password").value;
+    if (pw) payload.password = pw;
+
+    try {
+      if (id) {
+        payload.is_active = document.getElementById("uf-active").checked;
+        await api(`/api/admin/users/${id}`, { method: "PATCH", json: payload });
+        toast("Usuario actualizado.", "success");
+      } else {
+        payload.username = document.getElementById("uf-username").value.trim();
+        payload.email = document.getElementById("uf-email").value.trim();
+        await api("/api/admin/users", { method: "POST", json: payload });
+        toast("Usuario creado.", "success");
+      }
+      closeModal("user-form-modal");
+      await loadAdminUsers();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  }
+
+  // ---- Modal Helpers ----
+  function openModal(id) {
+    document.getElementById(id).classList.remove("hidden");
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.add("hidden");
+  }
+
+  // ---- Event Wiring ----
+  function bindEvents() {
+    // Auth tabs
+    document.querySelectorAll(".auth-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const mode = tab.dataset.authTab;
+        document.querySelectorAll(".auth-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document.getElementById("login-form").classList.toggle("hidden", mode !== "login");
+        document.getElementById("register-form").classList.toggle("hidden", mode !== "register");
+      });
+    });
+
+    // Login
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("login-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/auth/login", {
+          method: "POST",
+          json: {
+            identifier: document.getElementById("login-identifier").value.trim(),
+            password: document.getElementById("login-password").value,
+          },
+        });
+        state.user = res.user;
+        syncAuthUI();
+        await loadArtworks();
+        showAppShell();
+        switchView("gallery");
+        toast(`Bienvenido, ${state.user.full_name}.`, "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    // Register
+    document.getElementById("register-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("register-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/auth/register", {
+          method: "POST",
+          json: {
+            full_name: document.getElementById("reg-name").value.trim(),
+            username: document.getElementById("reg-username").value.trim(),
+            email: document.getElementById("reg-email").value.trim(),
+            password: document.getElementById("reg-password").value,
+          },
+        });
+        state.user = res.user;
+        syncAuthUI();
+        await loadArtworks();
+        showAppShell();
+        switchView("gallery");
+        toast("Cuenta creada correctamente.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    // Logout & Login button
+    document.getElementById("logout-btn").addEventListener("click", async () => {
+      await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+      state.user = null;
+      syncAuthUI();
+      if (state.config.require_login) {
+        state.artworks = [];
+        showAuthGate();
+      } else {
+        switchView("gallery");
+      }
+      toast("Sesión cerrada.");
+    });
+    document.getElementById("login-open-btn").addEventListener("click", showAuthGate);
+
+    // Navigation
+    document.addEventListener("click", (e) => {
+      const navBtn = e.target.closest("[data-nav]");
+      if (navBtn) {
+        switchView(navBtn.dataset.nav);
+        return;
+      }
+      const closeBtn = e.target.closest("[data-close-modal]");
+      if (closeBtn) {
+        closeModal(closeBtn.dataset.closeModal);
+        return;
+      }
+      const roomTab = e.target.closest("[data-room]");
+      if (roomTab) {
+        state.roomName = roomTab.dataset.room;
+        state.roomIndex = 0;
+        renderRoomTabs();
+        renderVirtualRoom();
+        return;
+      }
+      const thumb = e.target.closest("[data-thumb-idx]");
+      if (thumb) {
+        state.roomIndex = Number(thumb.dataset.thumbIdx);
+        renderVirtualRoom();
+        return;
+      }
+      const favBtn = e.target.closest("[data-fav-art]");
+      if (favBtn) {
+        e.stopPropagation();
+        toggleFavorite(Number(favBtn.dataset.favArt));
+        return;
+      }
+      const openArt = e.target.closest("[data-open-art]");
+      if (openArt) {
+        openArtworkDetail(Number(openArt.dataset.openArt));
+        return;
+      }
+      const addBtn = e.target.closest("[data-add-cart]");
+      if (addBtn) {
+        addToCart(Number(addBtn.dataset.addCart));
+        return;
+      }
+      const remBtn = e.target.closest("[data-remove-cart]");
+      if (remBtn) {
+        removeFromCart(Number(remBtn.dataset.removeCart));
+        return;
+      }
+      const editArt = e.target.closest("[data-edit-art]");
+      if (editArt) {
+        const art = state.artworks.find((a) => a.id === Number(editArt.dataset.editArt));
+        if (art) openArtworkForm(art);
+        return;
+      }
+      const delArt = e.target.closest("[data-del-art]");
+      if (delArt) {
+        deleteArtwork(Number(delArt.dataset.delArt));
+        return;
+      }
+      const editUser = e.target.closest("[data-edit-user]");
+      if (editUser) {
+        const u = state.manageUsers.find((x) => x.id === Number(editUser.dataset.editUser));
+        if (u) openUserForm(u);
+        return;
+      }
+    });
+
+    // Wall finish switcher
+    document.querySelectorAll(".wall-swatch").forEach((sw) => {
+      sw.addEventListener("click", () => {
+        state.wall = sw.dataset.wall;
+        document.getElementById("virtual-room").dataset.wall = state.wall;
+        document.querySelectorAll(".wall-swatch").forEach((x) => x.classList.toggle("active", x === sw));
+      });
+    });
+
+    // Virtual room arrows & actions
+    document.getElementById("room-prev").addEventListener("click", () => stepRoom(-1));
+    document.getElementById("room-next").addEventListener("click", () => stepRoom(1));
+    document.getElementById("exhibit-frame").addEventListener("click", () => {
+      const art = getRoomArtworks()[state.roomIndex];
+      if (art) openArtworkDetail(art.id);
+    });
+    document.getElementById("exhibit-inspect-btn").addEventListener("click", () => {
+      const art = getRoomArtworks()[state.roomIndex];
+      if (art) openArtworkDetail(art.id);
+    });
+    document.getElementById("exhibit-add-btn").addEventListener("click", () => {
+      const art = getRoomArtworks()[state.roomIndex];
+      if (art) addToCart(art.id);
+    });
+    document.getElementById("exhibit-fav-btn").addEventListener("click", () => {
+      const art = getRoomArtworks()[state.roomIndex];
+      if (art) toggleFavorite(art.id);
+    });
+
+    // Keyboard navigation in virtual gallery
+    document.addEventListener("keydown", (e) => {
+      const anyModalOpen = !document.getElementById("artwork-modal").classList.contains("hidden") ||
+        !document.getElementById("artwork-form-modal").classList.contains("hidden") ||
+        !document.getElementById("user-form-modal").classList.contains("hidden") ||
+        !document.getElementById("cart-drawer").classList.contains("hidden");
+      if (e.key === "Escape") {
+        closeModal("artwork-modal");
+        closeModal("artwork-form-modal");
+        closeModal("user-form-modal");
+        closeCart();
+        return;
+      }
+      if (anyModalOpen || state.activeView !== "gallery") return;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "ArrowLeft") stepRoom(-1);
+      if (e.key === "ArrowRight") stepRoom(1);
+    });
+
+    // Catalog filters
+    ["catalog-search", "catalog-category", "catalog-status", "catalog-sort"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", renderCatalog);
+      document.getElementById(id).addEventListener("change", renderCatalog);
+    });
+
+    // Detail modal visual modes & actions
+    document.querySelectorAll(".mode-tab").forEach((t) => {
+      t.addEventListener("click", () => setDetailVisualMode(t.dataset.visualMode));
+    });
+    document.getElementById("modal-art-add-btn").addEventListener("click", () => {
+      if (state.detailArtwork) {
+        addToCart(state.detailArtwork.id);
+        closeModal("artwork-modal");
+      }
+    });
+    document.getElementById("modal-art-fav-btn").addEventListener("click", () => {
+      if (state.detailArtwork) toggleFavorite(state.detailArtwork.id);
+    });
+
+    // Cart drawer
+    document.getElementById("cart-open-btn").addEventListener("click", openCart);
+    document.getElementById("cart-close-btn").addEventListener("click", closeCart);
+    document.getElementById("cart-backdrop").addEventListener("click", closeCart);
+    document.getElementById("checkout-form").addEventListener("submit", submitCheckout);
+    document.getElementById("cart-success-orders-btn").addEventListener("click", () => {
+      closeCart();
+      switchView("orders");
+    });
+
+    // Orders & management
+    document.getElementById("refresh-my-orders").addEventListener("click", loadMyOrders);
+    document.getElementById("refresh-manage-orders").addEventListener("click", loadManageOrders);
+    document.querySelectorAll(".manage-tab").forEach((btn) => {
+      btn.addEventListener("click", () => switchManageTab(btn.dataset.manageTab));
+    });
+    document.getElementById("manage-art-search").addEventListener("input", renderManageArtworks);
+    document.getElementById("new-artwork-btn").addEventListener("click", () => openArtworkForm(null));
+    document.getElementById("artwork-form").addEventListener("submit", saveArtworkForm);
+    document.getElementById("settings-form").addEventListener("submit", saveSettings);
+    document.getElementById("new-user-btn").addEventListener("click", () => openUserForm(null));
+    document.getElementById("user-form").addEventListener("submit", saveUserForm);
+
+    // Order status change
+    document.addEventListener("change", async (e) => {
+      const sel = e.target.closest("[data-order-status]");
+      if (!sel) return;
+      try {
+        await api(`/api/manage/orders/${sel.dataset.orderStatus}`, {
+          method: "PATCH",
+          json: { status: sel.value },
+        });
+        toast("Estado del pedido actualizado.", "success");
+        await loadArtworks();
+        await loadManageOrders();
+      } catch (err) {
+        toast(err.message, "error");
+        await loadManageOrders();
+      }
+    });
+  }
+
+  init();
+})();

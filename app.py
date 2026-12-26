@@ -1,0 +1,1179 @@
+"""Aplicación Flask para Galán Arte Digital — Galería Virtual y E-Commerce."""
+
+import hashlib
+import os
+import re
+import secrets
+import uuid
+from functools import wraps
+from urllib.parse import quote
+
+from dotenv import load_dotenv
+from flask import (
+    Flask,
+    jsonify,
+    render_template,
+    request,
+    send_file,
+    session,
+)
+from PIL import Image, ImageOps
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from catalog_seed import ARTIST_DEFAULT, CATEGORIES
+from db import (
+    BASE_DIR,
+    get_conn,
+    get_setting,
+    get_settings,
+    init_db,
+    utc_now,
+)
+
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+
+IMG_DIR = os.path.join(BASE_DIR, "img")
+UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
+THUMBS_DIR = os.path.join(BASE_DIR, "static", "thumbs")
+
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+VALID_ROLES = {"admin", "owner", "cliente"}
+VALID_ARTWORK_STATUSES = {"disponible", "reservada", "vendida"}
+VALID_ORDER_STATUSES = {"pendiente", "confirmado", "enviado", "entregado", "cancelado"}
+VALID_PAYMENT_METHODS = {
+    "Transferencia SPEI",
+    "Tarjeta — Simulación Plantilla",
+    "Acordar por WhatsApp",
+}
+
+os.makedirs(UPLOADS_DIR, exist_ok=True)
+os.makedirs(THUMBS_DIR, exist_ok=True)
+
+app = Flask(__name__, template_folder="templates", static_folder="static")
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+_secret_key = os.environ.get("SECRET_KEY", "").strip()
+if not _secret_key or _secret_key.upper().startswith("CHANGE_ME_"):
+    print("[AVISO] SECRET_KEY no definida en .env; se genera clave temporal para este proceso.")
+    _secret_key = secrets.token_hex(32)
+
+app.config.update(
+    SECRET_KEY=_secret_key,
+    MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "false").strip().lower() == "true",
+)
+
+init_db()
+
+
+def _role_label(role: str) -> str:
+    return {
+        "admin": "Administrador",
+        "owner": "Dueño",
+        "cliente": "Coleccionista",
+    }.get(role, role)
+
+
+def _serialize_user(row) -> dict:
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "role": row["role"],
+        "role_label": _role_label(row["role"]),
+        "is_active": bool(row["is_active"]),
+        "created_at": row["created_at"],
+    }
+
+
+def _current_user(conn=None):
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    close_conn = False
+    if conn is None:
+        conn = get_conn()
+        close_conn = True
+    try:
+        row = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, created_at "
+            "FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None or not row["is_active"]:
+            session.clear()
+            return None
+        return row
+    finally:
+        if close_conn:
+            conn.close()
+
+
+def _media_urls(source: str, filename: str) -> tuple[str, str]:
+    encoded = quote(filename, safe="")
+    return f"/media/{source}/{encoded}", f"/media/thumb/{source}/{encoded}"
+
+
+def _serialize_artwork(row, favorite_ids=None) -> dict:
+    image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "artist": row["artist"],
+        "dimensions": row["dimensions"],
+        "category": row["category"],
+        "technique": row["technique"],
+        "description": row["description"],
+        "price_mxn": float(row["price_mxn"]),
+        "status": row["status"],
+        "featured": bool(row["featured"]),
+        "image_source": row["image_source"],
+        "image_filename": row["image_filename"],
+        "image_url": image_url,
+        "thumb_url": thumb_url,
+        "display_order": row["display_order"],
+        "is_favorite": bool(favorite_ids and row["id"] in favorite_ids),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _resolve_media_path(source: str, filename: str):
+    if source == "img":
+        base_dir = os.path.realpath(IMG_DIR)
+    elif source == "uploads":
+        base_dir = os.path.realpath(UPLOADS_DIR)
+    else:
+        return None
+
+    if not filename or "\x00" in filename or "/" in filename or "\\" in filename:
+        return None
+
+    candidate = os.path.realpath(os.path.join(base_dir, filename))
+    if not candidate.startswith(base_dir + os.sep):
+        return None
+    if not os.path.isfile(candidate):
+        return None
+    return candidate
+
+
+def _ensure_thumbnail(source: str, filename: str, original_path: str) -> str:
+    mtime = int(os.path.getmtime(original_path))
+    digest = hashlib.sha256(f"{source}:{filename}:{mtime}".encode("utf-8")).hexdigest()[:24]
+    thumb_path = os.path.join(THUMBS_DIR, f"{digest}.jpg")
+    if os.path.isfile(thumb_path):
+        return thumb_path
+
+    with Image.open(original_path) as im:
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            bg = Image.new("RGB", im.size, (20, 19, 17))
+            alpha = im.convert("RGBA")
+            bg.paste(alpha, mask=alpha.split()[-1])
+            im = bg
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        im.thumbnail((900, 1100), Image.Resampling.LANCZOS)
+        tmp_path = thumb_path + f".{uuid.uuid4().hex[:6]}.tmp"
+        im.save(tmp_path, format="JPEG", quality=82, optimize=True)
+        os.replace(tmp_path, thumb_path)
+    return thumb_path
+
+
+def _save_uploaded_image(file_storage) -> str:
+    raw_name = file_storage.filename or ""
+    ext = os.path.splitext(raw_name)[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        raise ValueError("Formato de imagen no válido. Usa JPG, PNG o WebP.")
+
+    new_name = f"obra_{uuid.uuid4().hex}{'.jpg' if ext == '.jpeg' else ext}"
+    target_path = os.path.join(UPLOADS_DIR, new_name)
+
+    try:
+        with Image.open(file_storage.stream) as im:
+            im = ImageOps.exif_transpose(im)
+            if max(im.size) > 2600:
+                im.thumbnail((2600, 2600), Image.Resampling.LANCZOS)
+            if ext in (".jpg", ".jpeg"):
+                if im.mode != "RGB":
+                    im = im.convert("RGB")
+                im.save(target_path, format="JPEG", quality=88, optimize=True)
+            elif ext == ".png":
+                im.save(target_path, format="PNG", optimize=True)
+            else:
+                if im.mode not in ("RGB", "RGBA"):
+                    im = im.convert("RGB")
+                im.save(target_path, format="WEBP", quality=86)
+    except Exception as exc:
+        if os.path.exists(target_path):
+            os.remove(target_path)
+        raise ValueError("El archivo subido no es una imagen válida.") from exc
+
+    return new_name
+
+
+def _generate_order_code(conn) -> str:
+    year = utc_now()[:4]
+    row = conn.execute("SELECT COUNT(*) AS cnt FROM orders").fetchone()
+    seq = int(row["cnt"]) + 1
+    while True:
+        code = f"GAL-{year}-{seq:04d}"
+        exists = conn.execute("SELECT 1 FROM orders WHERE order_code = ?", (code,)).fetchone()
+        if exists is None:
+            return code
+        seq += 1
+
+
+def _serialize_order(conn, row) -> dict:
+    items = conn.execute(
+        """
+        SELECT id, artwork_id, title_snapshot, dimensions_snapshot, price_mxn
+          FROM order_items
+         WHERE order_id = ?
+         ORDER BY id ASC
+        """,
+        (row["id"],),
+    ).fetchall()
+    return {
+        "id": row["id"],
+        "order_code": row["order_code"],
+        "user_id": row["user_id"],
+        "customer_name": row["customer_name"],
+        "customer_email": row["customer_email"],
+        "customer_phone": row["customer_phone"],
+        "shipping_address": row["shipping_address"],
+        "payment_method": row["payment_method"],
+        "notes": row["notes"],
+        "subtotal_mxn": float(row["subtotal_mxn"]),
+        "shipping_mxn": float(row["shipping_mxn"]),
+        "total_mxn": float(row["total_mxn"]),
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "items": [
+            {
+                "id": it["id"],
+                "artwork_id": it["artwork_id"],
+                "title": it["title_snapshot"],
+                "dimensions": it["dimensions_snapshot"],
+                "price_mxn": float(it["price_mxn"]),
+            }
+            for it in items
+        ],
+    }
+
+
+def _parse_bool(val) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    return str(val).strip().lower() in ("1", "true", "yes", "si", "sí", "on")
+
+
+def _clean_email(value: str) -> bool:
+    return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", value or ""))
+
+
+def _clean_username(value: str) -> bool:
+    return bool(re.match(r"^[a-zA-Z0-9._-]{3,32}$", value or ""))
+
+
+def require_auth(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        user = _current_user()
+        if user is None:
+            return jsonify({"error": "Debes iniciar sesión para continuar."}), 401
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def require_gallery_access(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        conn = get_conn()
+        try:
+            require_login = get_setting(conn, "require_login", "true") == "true"
+            if require_login and _current_user(conn) is None:
+                return jsonify({"error": "Acceso privado. Inicia sesión para ver la galería."}), 401
+        finally:
+            conn.close()
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def require_roles(*roles):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            user = _current_user()
+            if user is None:
+                return jsonify({"error": "Debes iniciar sesión para continuar."}), 401
+            if user["role"] not in roles:
+                return jsonify({"error": "No tienes permisos para realizar esta acción."}), 403
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/health")
+def health():
+    return jsonify({"status": "ok"})
+
+
+@app.route("/api/public-config")
+def public_config():
+    conn = get_conn()
+    try:
+        settings = get_settings(conn)
+        return jsonify(
+            {
+                "gallery_name": settings["gallery_name"],
+                "gallery_tagline": settings["gallery_tagline"],
+                "require_login": settings["require_login"] == "true",
+                "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
+                "categories": CATEGORIES,
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/me")
+def auth_me():
+    user = _current_user()
+    if user is None:
+        return jsonify({"authenticated": False, "user": None})
+    return jsonify({"authenticated": True, "user": _serialize_user(user)})
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    data = request.get_json(silent=True) or {}
+    identifier = str(data.get("identifier", "")).strip().lower()
+    password = str(data.get("password", ""))
+
+    if not identifier or not password:
+        return jsonify({"error": "Ingresa tu usuario o correo y tu contraseña."}), 400
+
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, username, email, full_name, role, password_hash, is_active, created_at
+              FROM users
+             WHERE LOWER(username) = ? OR LOWER(email) = ?
+            """,
+            (identifier, identifier),
+        ).fetchone()
+        if row is None or not check_password_hash(row["password_hash"], password):
+            return jsonify({"error": "Credenciales incorrectas."}), 401
+        if not row["is_active"]:
+            return jsonify({"error": "Tu cuenta se encuentra desactivada."}), 403
+
+        session.clear()
+        session["user_id"] = row["id"]
+        return jsonify({"authenticated": True, "user": _serialize_user(row)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def auth_register():
+    data = request.get_json(silent=True) or {}
+    full_name = str(data.get("full_name", "")).strip()
+    username = str(data.get("username", "")).strip().lower()
+    email = str(data.get("email", "")).strip().lower()
+    password = str(data.get("password", ""))
+
+    if len(full_name) < 2:
+        return jsonify({"error": "Ingresa tu nombre completo."}), 400
+    if not _clean_username(username):
+        return jsonify(
+            {"error": "El usuario debe tener entre 3 y 32 caracteres (letras, números, punto, guión)."}
+        ), 400
+    if not _clean_email(email):
+        return jsonify({"error": "Ingresa un correo electrónico válido."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "La contraseña debe tener al menos 8 caracteres."}), 400
+
+    conn = get_conn()
+    try:
+        exists = conn.execute(
+            "SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?",
+            (username, email),
+        ).fetchone()
+        if exists is not None:
+            return jsonify({"error": "Ese usuario o correo ya está registrado."}), 409
+
+        now = utc_now()
+        pw_hash = generate_password_hash(password, method="scrypt")
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'cliente', ?, 1, ?)
+            """,
+            (username, email, full_name, pw_hash, now),
+        )
+        conn.commit()
+        user_row = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, created_at FROM users WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+        session.clear()
+        session["user_id"] = user_row["id"]
+        return jsonify({"authenticated": True, "user": _serialize_user(user_row)}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/artworks")
+@require_gallery_access
+def list_artworks():
+    category = request.args.get("category", "").strip()
+    status = request.args.get("status", "").strip()
+    search = request.args.get("search", "").strip()
+    featured = request.args.get("featured", "").strip()
+    sort = request.args.get("sort", "curated").strip()
+
+    clauses = []
+    params = []
+    if category and category != "Todas":
+        clauses.append("category = ?")
+        params.append(category)
+    if status in VALID_ARTWORK_STATUSES:
+        clauses.append("status = ?")
+        params.append(status)
+    if featured in ("1", "true"):
+        clauses.append("featured = 1")
+    if search:
+        like = f"%{search}%"
+        clauses.append("(title LIKE ? OR dimensions LIKE ? OR technique LIKE ? OR category LIKE ? OR description LIKE ?)")
+        params.extend([like, like, like, like, like])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    order_map = {
+        "curated": "featured DESC, display_order ASC, id ASC",
+        "price_asc": "price_mxn ASC, id ASC",
+        "price_desc": "price_mxn DESC, id ASC",
+        "title_asc": "title COLLATE NOCASE ASC",
+        "newest": "created_at DESC, id DESC",
+    }
+    order_sql = order_map.get(sort, order_map["curated"])
+
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        favorite_ids = set()
+        if user is not None:
+            fav_rows = conn.execute(
+                "SELECT artwork_id FROM favorites WHERE user_id = ?", (user["id"],)
+            ).fetchall()
+            favorite_ids = {r["artwork_id"] for r in fav_rows}
+
+        rows = conn.execute(
+            f"SELECT * FROM artworks {where_sql} ORDER BY {order_sql}",
+            params,
+        ).fetchall()
+        artworks = [_serialize_artwork(r, favorite_ids) for r in rows]
+        return jsonify({"artworks": artworks, "total": len(artworks), "categories": CATEGORIES})
+    finally:
+        conn.close()
+
+
+@app.route("/api/artworks/<int:artwork_id>")
+@require_gallery_access
+def get_artwork(artwork_id: int):
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        if row is None:
+            return jsonify({"error": "Obra no encontrada."}), 404
+        user = _current_user(conn)
+        favorite_ids = set()
+        if user is not None:
+            fav = conn.execute(
+                "SELECT 1 FROM favorites WHERE user_id = ? AND artwork_id = ?",
+                (user["id"], artwork_id),
+            ).fetchone()
+            if fav:
+                favorite_ids.add(artwork_id)
+        return jsonify({"artwork": _serialize_artwork(row, favorite_ids)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/favorites/<int:artwork_id>", methods=["POST"])
+@require_auth
+def toggle_favorite(artwork_id: int):
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        art = conn.execute("SELECT id FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        if art is None:
+            return jsonify({"error": "Obra no encontrada."}), 404
+
+        existing = conn.execute(
+            "SELECT 1 FROM favorites WHERE user_id = ? AND artwork_id = ?",
+            (user["id"], artwork_id),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "DELETE FROM favorites WHERE user_id = ? AND artwork_id = ?",
+                (user["id"], artwork_id),
+            )
+            is_favorite = False
+        else:
+            conn.execute(
+                "INSERT INTO favorites (user_id, artwork_id) VALUES (?, ?)",
+                (user["id"], artwork_id),
+            )
+            is_favorite = True
+        conn.commit()
+        return jsonify({"artwork_id": artwork_id, "is_favorite": is_favorite})
+    finally:
+        conn.close()
+
+
+@app.route("/media/<source>/<path:filename>")
+@require_gallery_access
+def serve_media(source: str, filename: str):
+    path = _resolve_media_path(source, filename)
+    if path is None:
+        return jsonify({"error": "Archivo no encontrado."}), 404
+    return send_file(path, conditional=True, max_age=3600)
+
+
+@app.route("/media/thumb/<source>/<path:filename>")
+@require_gallery_access
+def serve_thumb(source: str, filename: str):
+    path = _resolve_media_path(source, filename)
+    if path is None:
+        return jsonify({"error": "Archivo no encontrado."}), 404
+    try:
+        thumb_path = _ensure_thumbnail(source, filename, path)
+    except Exception:
+        return send_file(path, conditional=True, max_age=3600)
+    return send_file(thumb_path, mimetype="image/jpeg", conditional=True, max_age=86400)
+
+
+@app.route("/api/orders", methods=["POST"])
+@require_auth
+def create_order():
+    data = request.get_json(silent=True) or {}
+    artwork_ids = data.get("artwork_ids") or []
+    if not isinstance(artwork_ids, list) or not artwork_ids:
+        return jsonify({"error": "Tu carrito está vacío."}), 400
+
+    try:
+        unique_ids = list(dict.fromkeys(int(x) for x in artwork_ids))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Lista de obras inválida."}), 400
+
+    customer_name = str(data.get("customer_name", "")).strip()
+    customer_phone = str(data.get("customer_phone", "")).strip()
+    shipping_address = str(data.get("shipping_address", "")).strip()
+    payment_method = str(data.get("payment_method", "Transferencia SPEI")).strip()
+    notes = str(data.get("notes", "")).strip()[:500]
+
+    if len(customer_name) < 2:
+        return jsonify({"error": "Indica el nombre completo para el pedido."}), 400
+    if len(customer_phone) < 7:
+        return jsonify({"error": "Indica un teléfono o WhatsApp válido."}), 400
+    if len(shipping_address) < 8:
+        return jsonify({"error": "Indica una dirección de envío completa."}), 400
+    if payment_method not in VALID_PAYMENT_METHODS:
+        payment_method = "Transferencia SPEI"
+
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        customer_email = str(data.get("customer_email") or user["email"]).strip().lower()
+        if not _clean_email(customer_email):
+            customer_email = user["email"]
+
+        placeholders = ",".join("?" for _ in unique_ids)
+        rows = conn.execute(
+            f"SELECT id, title, dimensions, price_mxn, status FROM artworks WHERE id IN ({placeholders})",
+            unique_ids,
+        ).fetchall()
+
+        if len(rows) != len(unique_ids):
+            return jsonify({"error": "Alguna obra del carrito ya no existe."}), 404
+
+        unavailable = [r["title"] for r in rows if r["status"] != "disponible"]
+        if unavailable:
+            return jsonify(
+                {
+                    "error": "Las siguientes obras ya no están disponibles: " + ", ".join(unavailable),
+                }
+            ), 409
+
+        subtotal = round(sum(float(r["price_mxn"]) for r in rows), 2)
+        shipping = round(float(get_setting(conn, "shipping_flat_mxn", "350") or 0), 2)
+        total = round(subtotal + shipping, 2)
+        order_code = _generate_order_code(conn)
+        now = utc_now()
+
+        cur = conn.execute(
+            """
+            INSERT INTO orders (
+                order_code, user_id, customer_name, customer_email, customer_phone,
+                shipping_address, payment_method, notes, subtotal_mxn, shipping_mxn,
+                total_mxn, status, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)
+            """,
+            (
+                order_code,
+                user["id"],
+                customer_name,
+                customer_email,
+                customer_phone,
+                shipping_address,
+                payment_method,
+                notes,
+                subtotal,
+                shipping,
+                total,
+                now,
+            ),
+        )
+        order_id = cur.lastrowid
+
+        for r in rows:
+            conn.execute(
+                """
+                INSERT INTO order_items (
+                    order_id, artwork_id, title_snapshot, dimensions_snapshot, price_mxn
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (order_id, r["id"], r["title"], r["dimensions"], float(r["price_mxn"])),
+            )
+            conn.execute(
+                "UPDATE artworks SET status = 'reservada', updated_at = ? WHERE id = ?",
+                (now, r["id"]),
+            )
+
+        conn.commit()
+        order_row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        return jsonify({"order": _serialize_order(conn, order_row)}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/orders/mine")
+@require_auth
+def my_orders():
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        rows = conn.execute(
+            "SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+            (user["id"],),
+        ).fetchall()
+        return jsonify({"orders": [_serialize_order(conn, r) for r in rows]})
+    finally:
+        conn.close()
+
+
+# ---- Panel de Gestión (Administrador y Dueño) ----
+
+@app.route("/api/manage/dashboard")
+@require_roles("admin", "owner")
+def manage_dashboard():
+    conn = get_conn()
+    try:
+        stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_artworks,
+                SUM(CASE WHEN status = 'disponible' THEN 1 ELSE 0 END) AS available_count,
+                SUM(CASE WHEN status = 'reservada' THEN 1 ELSE 0 END) AS reserved_count,
+                SUM(CASE WHEN status = 'vendida' THEN 1 ELSE 0 END) AS sold_count,
+                COALESCE(SUM(CASE WHEN status = 'disponible' THEN price_mxn ELSE 0 END), 0) AS available_value,
+                COALESCE(SUM(price_mxn), 0) AS catalog_value
+            FROM artworks
+            """
+        ).fetchone()
+        order_stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_orders,
+                SUM(CASE WHEN status = 'pendiente' THEN 1 ELSE 0 END) AS pending_orders,
+                COALESCE(SUM(CASE WHEN status IN ('confirmado', 'enviado', 'entregado') THEN total_mxn ELSE 0 END), 0) AS confirmed_revenue
+            FROM orders
+            """
+        ).fetchone()
+        settings = get_settings(conn)
+        return jsonify(
+            {
+                "metrics": {
+                    "total_artworks": int(stats["total_artworks"] or 0),
+                    "available_count": int(stats["available_count"] or 0),
+                    "reserved_count": int(stats["reserved_count"] or 0),
+                    "sold_count": int(stats["sold_count"] or 0),
+                    "available_value": float(stats["available_value"] or 0),
+                    "catalog_value": float(stats["catalog_value"] or 0),
+                    "total_orders": int(order_stats["total_orders"] or 0),
+                    "pending_orders": int(order_stats["pending_orders"] or 0),
+                    "confirmed_revenue": float(order_stats["confirmed_revenue"] or 0),
+                },
+                "settings": {
+                    "gallery_name": settings["gallery_name"],
+                    "gallery_tagline": settings["gallery_tagline"],
+                    "require_login": settings["require_login"] == "true",
+                    "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
+                    "contact_email": settings["contact_email"],
+                },
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/artworks", methods=["POST"])
+@require_roles("admin", "owner")
+def create_artwork():
+    is_multipart = request.content_type and "multipart/form-data" in request.content_type
+    data = request.form if is_multipart else (request.get_json(silent=True) or {})
+
+    title = str(data.get("title", "")).strip()
+    artist = str(data.get("artist", ARTIST_DEFAULT)).strip() or ARTIST_DEFAULT
+    dimensions = str(data.get("dimensions", "")).strip()
+    category = str(data.get("category", CATEGORIES[0])).strip()
+    technique = str(data.get("technique", "")).strip()
+    description = str(data.get("description", "")).strip()
+    status = str(data.get("status", "disponible")).strip()
+    featured = 1 if _parse_bool(data.get("featured", False)) else 0
+
+    if not title or not dimensions or not technique:
+        return jsonify({"error": "Título, dimensiones y técnica son obligatorios."}), 400
+    if status not in VALID_ARTWORK_STATUSES:
+        return jsonify({"error": "Estado de obra inválido."}), 400
+    try:
+        price_mxn = round(float(data.get("price_mxn", 0)), 2)
+        if price_mxn < 0:
+            raise ValueError()
+    except (TypeError, ValueError):
+        return jsonify({"error": "Precio inválido."}), 400
+
+    image_file = request.files.get("image")
+    if image_file is None or not image_file.filename:
+        return jsonify({"error": "Debes adjuntar una imagen de la obra."}), 400
+
+    try:
+        saved_filename = _save_uploaded_image(image_file)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    conn = get_conn()
+    try:
+        max_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) AS m FROM artworks").fetchone()["m"]
+        now = utc_now()
+        cur = conn.execute(
+            """
+            INSERT INTO artworks (
+                title, artist, dimensions, category, technique, description,
+                price_mxn, status, featured, image_source, image_filename,
+                display_order, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploads', ?, ?, ?, ?)
+            """,
+            (
+                title,
+                artist,
+                dimensions,
+                category or CATEGORIES[0],
+                technique,
+                description,
+                price_mxn,
+                status,
+                featured,
+                saved_filename,
+                int(max_order) + 1,
+                now,
+                now,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM artworks WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return jsonify({"artwork": _serialize_artwork(row)}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/artworks/<int:artwork_id>", methods=["PUT"])
+@require_roles("admin", "owner")
+def update_artwork(artwork_id: int):
+    is_multipart = request.content_type and "multipart/form-data" in request.content_type
+    data = request.form if is_multipart else (request.get_json(silent=True) or {})
+
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        if existing is None:
+            return jsonify({"error": "Obra no encontrada."}), 404
+
+        title = str(data.get("title", existing["title"])).strip()
+        artist = str(data.get("artist", existing["artist"])).strip() or ARTIST_DEFAULT
+        dimensions = str(data.get("dimensions", existing["dimensions"])).strip()
+        category = str(data.get("category", existing["category"])).strip()
+        technique = str(data.get("technique", existing["technique"])).strip()
+        description = str(data.get("description", existing["description"])).strip()
+        status = str(data.get("status", existing["status"])).strip()
+        featured = (
+            (1 if _parse_bool(data["featured"]) else 0)
+            if "featured" in data
+            else existing["featured"]
+        )
+
+        if not title or not dimensions or not technique:
+            return jsonify({"error": "Título, dimensiones y técnica son obligatorios."}), 400
+        if status not in VALID_ARTWORK_STATUSES:
+            return jsonify({"error": "Estado de obra inválido."}), 400
+        try:
+            price_mxn = round(float(data.get("price_mxn", existing["price_mxn"])), 2)
+            if price_mxn < 0:
+                raise ValueError()
+        except (TypeError, ValueError):
+            return jsonify({"error": "Precio inválido."}), 400
+
+        image_source = existing["image_source"]
+        image_filename = existing["image_filename"]
+        old_upload = None
+
+        image_file = request.files.get("image") if is_multipart else None
+        if image_file and image_file.filename:
+            try:
+                saved = _save_uploaded_image(image_file)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            if image_source == "uploads":
+                old_upload = os.path.join(UPLOADS_DIR, image_filename)
+            image_source = "uploads"
+            image_filename = saved
+
+        conn.execute(
+            """
+            UPDATE artworks
+               SET title = ?, artist = ?, dimensions = ?, category = ?, technique = ?,
+                   description = ?, price_mxn = ?, status = ?, featured = ?,
+                   image_source = ?, image_filename = ?, updated_at = ?
+             WHERE id = ?
+            """,
+            (
+                title,
+                artist,
+                dimensions,
+                category or existing["category"],
+                technique,
+                description,
+                price_mxn,
+                status,
+                featured,
+                image_source,
+                image_filename,
+                utc_now(),
+                artwork_id,
+            ),
+        )
+        conn.commit()
+
+        if old_upload and os.path.isfile(old_upload):
+            try:
+                os.remove(old_upload)
+            except OSError:
+                pass
+
+        row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        return jsonify({"artwork": _serialize_artwork(row)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/artworks/<int:artwork_id>", methods=["DELETE"])
+@require_roles("admin", "owner")
+def delete_artwork(artwork_id: int):
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        if existing is None:
+            return jsonify({"error": "Obra no encontrada."}), 404
+        conn.execute("DELETE FROM artworks WHERE id = ?", (artwork_id,))
+        conn.commit()
+
+        if existing["image_source"] == "uploads":
+            path = os.path.join(UPLOADS_DIR, existing["image_filename"])
+            if os.path.isfile(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        return jsonify({"ok": True})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/orders")
+@require_roles("admin", "owner")
+def manage_orders():
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT * FROM orders ORDER BY created_at DESC, id DESC").fetchall()
+        return jsonify({"orders": [_serialize_order(conn, r) for r in rows]})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/orders/<int:order_id>", methods=["PATCH"])
+@require_roles("admin", "owner")
+def update_order_status(order_id: int):
+    data = request.get_json(silent=True) or {}
+    new_status = str(data.get("status", "")).strip()
+    if new_status not in VALID_ORDER_STATUSES:
+        return jsonify({"error": "Estado de pedido inválido."}), 400
+
+    conn = get_conn()
+    try:
+        order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        if order is None:
+            return jsonify({"error": "Pedido no encontrado."}), 404
+
+        now = utc_now()
+        conn.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
+
+        items = conn.execute(
+            "SELECT artwork_id FROM order_items WHERE order_id = ? AND artwork_id IS NOT NULL",
+            (order_id,),
+        ).fetchall()
+        artwork_ids = [r["artwork_id"] for r in items]
+
+        if artwork_ids:
+            placeholders = ",".join("?" for _ in artwork_ids)
+            if new_status in ("confirmado", "enviado", "entregado"):
+                conn.execute(
+                    f"UPDATE artworks SET status = 'vendida', updated_at = ? WHERE id IN ({placeholders})",
+                    [now, *artwork_ids],
+                )
+            elif new_status == "cancelado":
+                conn.execute(
+                    f"UPDATE artworks SET status = 'disponible', updated_at = ? WHERE id IN ({placeholders})",
+                    [now, *artwork_ids],
+                )
+            elif new_status == "pendiente":
+                conn.execute(
+                    f"UPDATE artworks SET status = 'reservada', updated_at = ? WHERE id IN ({placeholders})",
+                    [now, *artwork_ids],
+                )
+
+        conn.commit()
+        updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        return jsonify({"order": _serialize_order(conn, updated)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/settings", methods=["PUT"])
+@require_roles("admin", "owner")
+def update_settings():
+    data = request.get_json(silent=True) or {}
+    conn = get_conn()
+    try:
+        updates = {}
+        if "gallery_name" in data:
+            name = str(data["gallery_name"]).strip()
+            if not name:
+                return jsonify({"error": "El nombre de la galería no puede estar vacío."}), 400
+            updates["gallery_name"] = name[:80]
+        if "gallery_tagline" in data:
+            updates["gallery_tagline"] = str(data["gallery_tagline"]).strip()[:120]
+        if "require_login" in data:
+            updates["require_login"] = "true" if _parse_bool(data["require_login"]) else "false"
+        if "shipping_flat_mxn" in data:
+            try:
+                ship = round(float(data["shipping_flat_mxn"]), 2)
+                if ship < 0:
+                    raise ValueError()
+                updates["shipping_flat_mxn"] = str(ship)
+            except (TypeError, ValueError):
+                return jsonify({"error": "Costo de envío inválido."}), 400
+        if "contact_email" in data:
+            email = str(data["contact_email"]).strip().lower()
+            if email and not _clean_email(email):
+                return jsonify({"error": "Correo de contacto inválido."}), 400
+            updates["contact_email"] = email
+
+        for key, value in updates.items():
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+        conn.commit()
+        settings = get_settings(conn)
+        return jsonify(
+            {
+                "settings": {
+                    "gallery_name": settings["gallery_name"],
+                    "gallery_tagline": settings["gallery_tagline"],
+                    "require_login": settings["require_login"] == "true",
+                    "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
+                    "contact_email": settings["contact_email"],
+                }
+            }
+        )
+    finally:
+        conn.close()
+
+
+# ---- Administración de Usuarios (Solo Administrador) ----
+
+@app.route("/api/admin/users")
+@require_roles("admin")
+def list_users():
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, created_at "
+            "FROM users ORDER BY CASE role WHEN 'admin' THEN 1 WHEN 'owner' THEN 2 ELSE 3 END, id ASC"
+        ).fetchall()
+        return jsonify({"users": [_serialize_user(r) for r in rows]})
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/users", methods=["POST"])
+@require_roles("admin")
+def create_user():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "")).strip().lower()
+    email = str(data.get("email", "")).strip().lower()
+    full_name = str(data.get("full_name", "")).strip()
+    role = str(data.get("role", "cliente")).strip()
+    password = str(data.get("password", ""))
+
+    if not _clean_username(username):
+        return jsonify({"error": "Usuario inválido (3-32 caracteres)."}), 400
+    if not _clean_email(email):
+        return jsonify({"error": "Correo inválido."}), 400
+    if len(full_name) < 2:
+        return jsonify({"error": "Ingresa el nombre completo."}), 400
+    if role not in VALID_ROLES:
+        return jsonify({"error": "Rol inválido."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "La contraseña debe tener al menos 8 caracteres."}), 400
+
+    conn = get_conn()
+    try:
+        exists = conn.execute(
+            "SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?",
+            (username, email),
+        ).fetchone()
+        if exists:
+            return jsonify({"error": "Ese usuario o correo ya existe."}), 409
+
+        pw_hash = generate_password_hash(password, method="scrypt")
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+            """,
+            (username, email, full_name, role, pw_hash, utc_now()),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, created_at FROM users WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+        return jsonify({"user": _serialize_user(row)}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/users/<int:user_id>", methods=["PATCH"])
+@require_roles("admin")
+def update_user(user_id: int):
+    data = request.get_json(silent=True) or {}
+    conn = get_conn()
+    try:
+        me = _current_user(conn)
+        target = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if target is None:
+            return jsonify({"error": "Usuario no encontrado."}), 404
+
+        new_role = str(data.get("role", target["role"])).strip()
+        if new_role not in VALID_ROLES:
+            return jsonify({"error": "Rol inválido."}), 400
+
+        new_active = (
+            (1 if _parse_bool(data["is_active"]) else 0)
+            if "is_active" in data
+            else target["is_active"]
+        )
+        new_name = str(data.get("full_name", target["full_name"])).strip() or target["full_name"]
+
+        if target["id"] == me["id"]:
+            if not new_active:
+                return jsonify({"error": "No puedes desactivar tu propia cuenta de administrador."}), 400
+            if new_role != "admin":
+                return jsonify({"error": "No puedes quitar tu propio rol de administrador."}), 400
+
+        if "password" in data and str(data["password"]).strip():
+            new_pw = str(data["password"])
+            if len(new_pw) < 8:
+                return jsonify({"error": "La nueva contraseña debe tener al menos 8 caracteres."}), 400
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (generate_password_hash(new_pw, method="scrypt"), user_id),
+            )
+
+        conn.execute(
+            "UPDATE users SET full_name = ?, role = ?, is_active = ? WHERE id = ?",
+            (new_name, new_role, new_active, user_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return jsonify({"user": _serialize_user(updated)})
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    debug = os.environ.get("FLASK_ENV", "production").lower() == "development"
+    app.run(host="127.0.0.1", port=port, debug=debug)

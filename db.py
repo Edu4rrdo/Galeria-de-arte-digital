@@ -1,0 +1,225 @@
+"""Capa de datos SQLite para Galán Arte Digital."""
+
+import os
+import sqlite3
+from datetime import datetime, timezone
+from werkzeug.security import generate_password_hash
+
+from catalog_seed import ARTIST_DEFAULT, INITIAL_ARTWORKS
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+DB_PATH = os.path.join(DATA_DIR, "gallery.db")
+
+DEFAULT_SETTINGS = {
+    "gallery_name": "Galán Arte Digital",
+    "gallery_tagline": "Galería Virtual & Colección Privada",
+    "require_login": "true",
+    "shipping_flat_mxn": "350",
+    "contact_email": "contacto@galeria.local",
+}
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def get_conn() -> sqlite3.Connection:
+    os.makedirs(DATA_DIR, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+def get_settings(conn: sqlite3.Connection) -> dict:
+    rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    result = dict(DEFAULT_SETTINGS)
+    for row in rows:
+        result[row["key"]] = row["value"]
+    return result
+
+
+def get_setting(conn: sqlite3.Connection, key: str, default: str = "") -> str:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return DEFAULT_SETTINGS.get(key, default)
+    return row["value"]
+
+
+def _is_usable_password(value: str) -> bool:
+    if not value:
+        return False
+    stripped = value.strip()
+    if len(stripped) < 8 or stripped.upper().startswith("CHANGE_ME_"):
+        return False
+    return True
+
+
+def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
+    username = os.environ.get(f"{prefix}_USERNAME", "").strip().lower()
+    email = os.environ.get(f"{prefix}_EMAIL", "").strip().lower()
+    full_name = os.environ.get(f"{prefix}_NAME", "").strip()
+    password = os.environ.get(f"{prefix}_PASSWORD", "")
+
+    if not username or not email or not _is_usable_password(password):
+        print(
+            f"[AVISO] Cuenta inicial '{role}' no sembrada: define {prefix}_USERNAME, "
+            f"{prefix}_EMAIL y {prefix}_PASSWORD segura en tu archivo .env."
+        )
+        return
+
+    if not full_name:
+        full_name = "Administrador" if role == "admin" else "Dueño de la Galería"
+
+    existing = conn.execute(
+        "SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?",
+        (username, email),
+    ).fetchone()
+
+    password_hash = generate_password_hash(password, method="scrypt")
+    now = utc_now()
+
+    if existing is None:
+        conn.execute(
+            """
+            INSERT INTO users (username, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+            """,
+            (username, email, full_name, role, password_hash, now),
+        )
+    else:
+        # Sincroniza rol/estado activo y contraseña definida en entorno al inicializar.
+        conn.execute(
+            """
+            UPDATE users
+               SET role = ?, full_name = ?, password_hash = ?, is_active = 1
+             WHERE id = ?
+            """,
+            (role, full_name, password_hash, existing["id"]),
+        )
+
+
+def init_db() -> None:
+    os.makedirs(DATA_DIR, exist_ok=True)
+    conn = get_conn()
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                email TEXT NOT NULL UNIQUE,
+                full_name TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('admin', 'owner', 'cliente')),
+                password_hash TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS artworks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                dimensions TEXT NOT NULL,
+                category TEXT NOT NULL,
+                technique TEXT NOT NULL,
+                description TEXT NOT NULL,
+                price_mxn REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'disponible'
+                    CHECK (status IN ('disponible', 'reservada', 'vendida')),
+                featured INTEGER NOT NULL DEFAULT 0,
+                image_source TEXT NOT NULL CHECK (image_source IN ('img', 'uploads')),
+                image_filename TEXT NOT NULL,
+                display_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_code TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                customer_name TEXT NOT NULL,
+                customer_email TEXT NOT NULL,
+                customer_phone TEXT NOT NULL,
+                shipping_address TEXT NOT NULL,
+                payment_method TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                subtotal_mxn REAL NOT NULL,
+                shipping_mxn REAL NOT NULL,
+                total_mxn REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pendiente'
+                    CHECK (status IN ('pendiente', 'confirmado', 'enviado', 'entregado', 'cancelado')),
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id)
+            );
+
+            CREATE TABLE IF NOT EXISTS order_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER NOT NULL,
+                artwork_id INTEGER,
+                title_snapshot TEXT NOT NULL,
+                dimensions_snapshot TEXT NOT NULL,
+                price_mxn REAL NOT NULL,
+                FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+                FOREIGN KEY (artwork_id) REFERENCES artworks (id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS favorites (
+                user_id INTEGER NOT NULL,
+                artwork_id INTEGER NOT NULL,
+                PRIMARY KEY (user_id, artwork_id),
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                FOREIGN KEY (artwork_id) REFERENCES artworks (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            """
+        )
+
+        for key, value in DEFAULT_SETTINGS.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                (key, value),
+            )
+
+        count = conn.execute("SELECT COUNT(*) AS cnt FROM artworks").fetchone()["cnt"]
+        if count == 0:
+            now = utc_now()
+            for idx, item in enumerate(INITIAL_ARTWORKS, start=1):
+                conn.execute(
+                    """
+                    INSERT INTO artworks (
+                        title, artist, dimensions, category, technique, description,
+                        price_mxn, status, featured, image_source, image_filename,
+                        display_order, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'disponible', ?, 'img', ?, ?, ?, ?)
+                    """,
+                    (
+                        item["title"],
+                        item.get("artist", ARTIST_DEFAULT),
+                        item["dimensions"],
+                        item["category"],
+                        item["technique"],
+                        item["description"],
+                        float(item["price_mxn"]),
+                        int(item.get("featured", 0)),
+                        item["image_filename"],
+                        idx,
+                        now,
+                        now,
+                    ),
+                )
+
+        _seed_env_account(conn, "admin", "ADMIN")
+        _seed_env_account(conn, "owner", "OWNER")
+
+        conn.commit()
+    finally:
+        conn.close()

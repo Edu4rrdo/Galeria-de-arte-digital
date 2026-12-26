@@ -1,0 +1,41 @@
+# Entorno y secretos (NUNCA subir a Git)
+.env
+.env.*
+!.env.example
+
+# Base de datos local y archivos subidos
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+uploads/
+static/thumbs/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Llaves y certificados
+*.key
+*.pem
+*.crt
+*.pfx
+*ssh*
+
+# Sistema operativo / IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log

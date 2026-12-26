@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Galán Arte Digital — Galería Virtual y Colección</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body>
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Pantalla de Acceso Privado (Login Gate) -->
+  <section id="auth-gate" class="auth-gate hidden" aria-label="Acceso privado a la galería">
+    <div class="auth-backdrop"></div>
+    <div class="auth-spotlight"></div>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-monogram">G</div>
+        <p class="eyebrow">EXPOSICIÓN PRIVADA</p>
+        <h1 id="auth-gallery-name">Galán Arte Digital</h1>
+        <p id="auth-gallery-tagline" class="auth-tagline">Galería Virtual &amp; Colección Privada</p>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button class="auth-tab active" data-auth-tab="login" role="tab" aria-selected="true">Iniciar Sesión</button>
+        <button class="auth-tab" data-auth-tab="register" role="tab" aria-selected="false">Crear Cuenta</button>
+      </div>
+
+      <form id="login-form" class="auth-form" autocomplete="on">
+        <div class="field">
+          <label for="login-identifier">Usuario o correo electrónico</label>
+          <input id="login-identifier" name="identifier" type="text" placeholder="tu_usuario o correo@ejemplo.com" required>
+        </div>
+        <div class="field">
+          <label for="login-password">Contraseña</label>
+          <input id="login-password" name="password" type="password" placeholder="••••••••" required>
+        </div>
+        <div id="login-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" class="btn btn-gold btn-full">Entrar a la galería</button>
+      </form>
+
+      <form id="register-form" class="auth-form hidden" autocomplete="on">
+        <div class="field">
+          <label for="reg-name">Nombre completo</label>
+          <input id="reg-name" name="full_name" type="text" placeholder="Tu nombre y apellido" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="reg-username">Usuario</label>
+            <input id="reg-username" name="username" type="text" placeholder="ej. coleccionista1" required>
+          </div>
+          <div class="field">
+            <label for="reg-email">Correo</label>
+            <input id="reg-email" name="email" type="email" placeholder="correo@ejemplo.com" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="reg-password">Contraseña (mín. 8 caracteres)</label>
+          <input id="reg-password" name="password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
+        </div>
+        <div id="register-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" class="btn btn-gold btn-full">Crear cuenta de coleccionista</button>
+      </form>
+
+      <p class="auth-footer-note">
+        El acceso a la sala virtual y adquisición de obras requiere una cuenta verificada.
+      </p>
+    </div>
+  </section>
+
+  <!-- Aplicación Principal -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Navegación Superior -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="brand-link" data-nav="gallery" title="Ir al recorrido virtual">
+          <span class="brand-mark">G</span>
+          <span class="brand-text">
+            <strong id="nav-gallery-name">Galán</strong>
+            <small>Arte Digital</small>
+          </span>
+        </button>
+      </div>
+
+      <nav class="topbar-nav" aria-label="Navegación principal">
+        <button class="nav-btn active" data-nav="gallery">Recorrido Virtual</button>
+        <button class="nav-btn" data-nav="catalog">Catálogo &amp; Tienda</button>
+        <button class="nav-btn" data-nav="orders" id="nav-orders-btn">Mis Pedidos</button>
+        <button class="nav-btn nav-btn-manage hidden" data-nav="manage" id="nav-manage-btn">Panel de Gestión</button>
+      </nav>
+
+      <div class="topbar-right">
+        <div id="user-pill" class="user-pill hidden">
+          <span id="user-name" class="user-name"></span>
+          <span id="user-role-badge" class="role-badge"></span>
+        </div>
+        <button id="cart-open-btn" class="icon-btn cart-btn" title="Ver carrito" aria-label="Ver carrito">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle>
+            <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
+          </svg>
+          <span id="cart-count" class="cart-count hidden">0</span>
+        </button>
+        <button id="logout-btn" class="btn btn-ghost btn-sm hidden">Salir</button>
+        <button id="login-open-btn" class="btn btn-gold btn-sm hidden">Iniciar sesión</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- VISTA 1: RECORRIDO VIRTUAL -->
+      <section id="view-gallery" class="view active">
+        <div class="gallery-toolbar">
+          <div class="room-tabs" id="room-tabs" aria-label="Salas temáticas"></div>
+          <div class="wall-picker" aria-label="Acabado de pared">
+            <span class="wall-label">Pared:</span>
+            <button class="wall-swatch active" data-wall="obsidian" title="Obsidiana"></button>
+            <button class="wall-swatch" data-wall="ivory" title="Marfil Museo"></button>
+            <button class="wall-swatch" data-wall="stone" title="Piedra Cálida"></button>
+          </div>
+        </div>
+
+        <div class="virtual-room" id="virtual-room" data-wall="obsidian">
+          <div class="room-spotlight"></div>
+          <div class="room-ceiling-track"></div>
+
+          <button class="room-arrow room-arrow-prev" id="room-prev" aria-label="Obra anterior">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          </button>
+
+          <div class="room-stage">
+            <div class="exhibit-frame-wrap">
+              <div class="exhibit-frame" id="exhibit-frame">
+                <img id="exhibit-img" src="" alt="" />
+              </div>
+              <div class="exhibit-shadow"></div>
+            </div>
+
+            <aside class="exhibit-plaque" id="exhibit-plaque">
+              <div class="plaque-top">
+                <span id="exhibit-counter" class="plaque-counter">01 / 01</span>
+                <span id="exhibit-status" class="status-badge disponible">Disponible</span>
+              </div>
+              <p id="exhibit-category" class="plaque-category"></p>
+              <h2 id="exhibit-title" class="plaque-title"></h2>
+              <p id="exhibit-meta" class="plaque-meta"></p>
+              <p id="exhibit-desc" class="plaque-desc"></p>
+              <div class="plaque-price-row">
+                <span id="exhibit-price" class="plaque-price"></span>
+                <button id="exhibit-fav-btn" class="icon-btn fav-btn" title="Guardar en favoritos" aria-label="Favorito">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+                </button>
+              </div>
+              <div class="plaque-actions">
+                <button id="exhibit-inspect-btn" class="btn btn-outline">Inspeccionar obra</button>
+                <button id="exhibit-add-btn" class="btn btn-gold">Agregar al carrito</button>
+              </div>
+              <p class="room-hint">Usa las flechas <strong>←</strong> y <strong>→</strong> del teclado para recorrer la sala</p>
+            </aside>
+          </div>
+
+          <button class="room-arrow room-arrow-next" id="room-next" aria-label="Siguiente obra">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+
+          <div class="room-floor"></div>
+        </div>
+
+        <div class="thumb-strip" id="thumb-strip" aria-label="Miniaturas de la sala"></div>
+      </section>
+
+      <!-- VISTA 2: CATÁLOGO & TIENDA -->
+      <section id="view-catalog" class="view">
+        <div class="catalog-hero" id="catalog-hero">
+          <div class="catalog-hero-copy">
+            <p class="eyebrow">COLECCIÓN ORIGINAL</p>
+            <h2>Obras únicas seleccionadas directamente del taller</h2>
+            <p id="catalog-hero-subtitle">Cada cuadro incluye certificado de autenticidad y empaque museográfico asegurado.</p>
+            <div class="hero-actions">
+              <button class="btn btn-gold" data-nav="gallery">Entrar al recorrido virtual</button>
+              <button class="btn btn-outline" id="hero-featured-btn">Ver pieza destacada</button>
+            </div>
+          </div>
+          <div class="catalog-hero-art" id="catalog-hero-art">
+            <img id="hero-art-img" src="" alt="">
+            <div class="hero-art-caption">
+              <span id="hero-art-title"></span>
+              <span id="hero-art-price"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="catalog-controls">
+          <div class="search-box">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input id="catalog-search" type="search" placeholder="Buscar por título, técnica, medida o tema…">
+          </div>
+          <select id="catalog-category" aria-label="Filtrar por categoría"></select>
+          <select id="catalog-status" aria-label="Filtrar por disponibilidad">
+            <option value="">Todos los estados</option>
+            <option value="disponible">Disponibles</option>
+            <option value="reservada">Reservadas</option>
+            <option value="vendida">Vendidas</option>
+          </select>
+          <select id="catalog-sort" aria-label="Ordenar obras">
+            <option value="curated">Orden curatorial</option>
+            <option value="price_asc">Precio: menor a mayor</option>
+            <option value="price_desc">Precio: mayor a menor</option>
+            <option value="title_asc">Título A–Z</option>
+            <option value="newest">Más recientes</option>
+          </select>
+        </div>
+
+        <div class="catalog-meta-line">
+          <span id="catalog-count-label"></span>
+        </div>
+
+        <div id="catalog-grid" class="catalog-grid"></div>
+      </section>
+
+      <!-- VISTA 3: MIS PEDIDOS -->
+      <section id="view-orders" class="view">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">HISTORIAL PERSONAL</p>
+            <h2>Mis Pedidos</h2>
+          </div>
+          <button class="btn btn-outline btn-sm" id="refresh-my-orders">Actualizar</button>
+        </div>
+        <div id="my-orders-list" class="orders-list"></div>
+      </section>
+
+      <!-- VISTA 4: PANEL DE GESTIÓN (ADMIN & DUEÑO) -->
+      <section id="view-manage" class="view">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">ADMINISTRACIÓN DE GALERÍA</p>
+            <h2>Panel de Gestión</h2>
+          </div>
+          <div class="manage-tabs" role="tablist">
+            <button class="manage-tab active" data-manage-tab="overview">Resumen</button>
+            <button class="manage-tab" data-manage-tab="artworks">Obras</button>
+            <button class="manage-tab" data-manage-tab="orders">Pedidos</button>
+            <button class="manage-tab" data-manage-tab="settings">Configuración</button>
+            <button class="manage-tab hidden" data-manage-tab="users" id="manage-users-tab">Usuarios</button>
+          </div>
+        </div>
+
+        <!-- Tab: Resumen -->
+        <div class="manage-pane active" id="manage-pane-overview">
+          <div class="kpi-grid" id="kpi-grid"></div>
+          <div class="info-card">
+            <h3>Nota sobre esta plantilla</h3>
+            <p>Las obras iniciales fueron cargadas desde la colección base con precios sugeridos en MXN (respetando el precio original de <strong>Guardián del arrecife de cristal</strong>). Puedes ajustar precios, descripciones, imágenes y estados desde la pestaña <strong>Obras</strong>.</p>
+          </div>
+        </div>
+
+        <!-- Tab: Obras -->
+        <div class="manage-pane" id="manage-pane-artworks">
+          <div class="pane-toolbar">
+            <input id="manage-art-search" type="search" class="toolbar-input" placeholder="Buscar obra por título o categoría…">
+            <button id="new-artwork-btn" class="btn btn-gold">+ Nueva obra</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Obra</th>
+                  <th>Categoría</th>
+                  <th>Dimensiones</th>
+                  <th>Precio (MXN)</th>
+                  <th>Estado</th>
+                  <th>Destacada</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="manage-artworks-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Pedidos -->
+        <div class="manage-pane" id="manage-pane-orders">
+          <div class="pane-toolbar">
+            <p class="muted">Al confirmar un pedido las obras se marcan como <strong>vendida</strong>; al cancelar se liberan a <strong>disponible</strong>.</p>
+            <button id="refresh-manage-orders" class="btn btn-outline btn-sm">Actualizar</button>
+          </div>
+          <div id="manage-orders-list" class="orders-list"></div>
+        </div>
+
+        <!-- Tab: Configuración -->
+        <div class="manage-pane" id="manage-pane-settings">
+          <form id="settings-form" class="settings-form">
+            <div class="field">
+              <label for="set-name">Nombre de la galería</label>
+              <input id="set-name" type="text" required>
+            </div>
+            <div class="field">
+              <label for="set-tagline">Subtítulo / lema</label>
+              <input id="set-tagline" type="text">
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-shipping">Costo de envío asegurado (MXN)</label>
+                <input id="set-shipping" type="number" min="0" step="10" required>
+              </div>
+              <div class="field">
+                <label for="set-email">Correo de contacto</label>
+                <input id="set-email" type="email">
+              </div>
+            </div>
+            <label class="toggle-row">
+              <input id="set-require-login" type="checkbox">
+              <span><strong>Acceso privado obligatorio</strong> — requerir inicio de sesión para ver la galería virtual y el catálogo.</span>
+            </label>
+            <button type="submit" class="btn btn-gold">Guardar configuración</button>
+          </form>
+        </div>
+
+        <!-- Tab: Usuarios (solo Admin) -->
+        <div class="manage-pane" id="manage-pane-users">
+          <div class="pane-toolbar">
+            <p class="muted">Solo el <strong>Administrador</strong> puede gestionar cuentas, roles y restablecer contraseñas.</p>
+            <button id="new-user-btn" class="btn btn-gold">+ Crear usuario</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Usuario</th>
+                  <th>Correo</th>
+                  <th>Rol</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="manage-users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Detalle de Obra + Ver en Ambiente -->
+  <div id="artwork-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-art-title">
+    <div class="modal-backdrop" data-close-modal="artwork-modal"></div>
+    <div class="modal-panel modal-wide">
+      <button class="modal-close" data-close-modal="artwork-modal" aria-label="Cerrar">&times;</button>
+      <div class="art-detail-grid">
+        <div class="art-detail-visual">
+          <div class="visual-mode-tabs">
+            <button class="mode-tab active" data-visual-mode="original">Obra original</button>
+            <button class="mode-tab" data-visual-mode="room">Ver en ambiente</button>
+          </div>
+          <div id="detail-view-original" class="detail-original-wrap">
+            <img id="modal-art-img" src="" alt="">
+          </div>
+          <div id="detail-view-room" class="detail-room-wrap hidden">
+            <div class="mockup-wall">
+              <div class="mockup-spot"></div>
+              <div class="mockup-frame">
+                <img id="modal-room-img" src="" alt="">
+              </div>
+              <div class="mockup-sofa">
+                <div class="sofa-back"></div>
+                <div class="sofa-seat"></div>
+                <div class="sofa-arm left"></div>
+                <div class="sofa-arm right"></div>
+              </div>
+              <div class="mockup-floor"></div>
+            </div>
+            <p class="mockup-caption">Vista ilustrativa de proporción en pared de sala contemporánea.</p>
+          </div>
+        </div>
+        <div class="art-detail-info">
+          <div class="plaque-top">
+            <span id="modal-art-category" class="plaque-category"></span>
+            <span id="modal-art-status" class="status-badge"></span>
+          </div>
+          <h2 id="modal-art-title"></h2>
+          <p id="modal-art-artist" class="detail-artist"></p>
+          <p id="modal-art-desc" class="detail-desc"></p>
+
+          <dl class="specs-list">
+            <div><dt>Dimensiones</dt><dd id="modal-art-dimensions"></dd></div>
+            <div><dt>Técnica</dt><dd id="modal-art-technique"></dd></div>
+            <div><dt>Autenticidad</dt><dd>Certificado firmado incluido</dd></div>
+            <div><dt>Envío</dt><dd id="modal-art-shipping">Empaque asegurado</dd></div>
+          </dl>
+
+          <div class="detail-price-block">
+            <span class="price-label">Precio de colección</span>
+            <span id="modal-art-price" class="detail-price"></span>
+          </div>
+
+          <div class="detail-actions">
+            <button id="modal-art-add-btn" class="btn btn-gold btn-full">Agregar al carrito</button>
+            <button id="modal-art-fav-btn" class="btn btn-outline">Guardar favorito</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drawer Lateral: Carrito & Checkout -->
+  <aside id="cart-drawer" class="drawer hidden" aria-label="Carrito de compras">
+    <div class="drawer-backdrop" id="cart-backdrop"></div>
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <p class="eyebrow">ADQUISICIÓN</p>
+          <h3>Tu Selección</h3>
+        </div>
+        <button class="modal-close static" id="cart-close-btn" aria-label="Cerrar carrito">&times;</button>
+      </div>
+
+      <div id="cart-body" class="drawer-body">
+        <div id="cart-items" class="cart-items"></div>
+
+        <div id="cart-summary" class="cart-summary hidden">
+          <div class="summary-row"><span>Subtotal</span><span id="cart-subtotal"></span></div>
+          <div class="summary-row"><span>Envío asegurado</span><span id="cart-shipping"></span></div>
+          <div class="summary-row total"><span>Total MXN</span><span id="cart-total"></span></div>
+
+          <form id="checkout-form" class="checkout-form">
+            <h4>Datos de envío y reserva</h4>
+            <p class="demo-note">Modo plantilla: al confirmar se reserva la obra y se genera un folio de pedido real.</p>
+            <div class="field">
+              <label for="co-name">Nombre completo</label>
+              <input id="co-name" type="text" required>
+            </div>
+            <div class="field">
+              <label for="co-phone">Teléfono / WhatsApp</label>
+              <input id="co-phone" type="tel" placeholder="ej. 229 000 0000" required>
+            </div>
+            <div class="field">
+              <label for="co-address">Dirección completa de entrega</label>
+              <textarea id="co-address" rows="2" placeholder="Calle, número, colonia, ciudad, estado y C.P." required></textarea>
+            </div>
+            <div class="field">
+              <label for="co-payment">Método de pago (plantilla)</label>
+              <select id="co-payment">
+                <option value="Transferencia SPEI">Transferencia SPEI</option>
+                <option value="Tarjeta — Simulación Plantilla">Tarjeta — Simulación Plantilla</option>
+                <option value="Acordar por WhatsApp">Acordar por WhatsApp</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="co-notes">Notas adicionales (opcional)</label>
+              <input id="co-notes" type="text" placeholder="Horario preferente, enmarcado, etc.">
+            </div>
+            <div id="checkout-error" class="form-error hidden"></div>
+            <button type="submit" class="btn btn-gold btn-full">Confirmar pedido y reservar</button>
+          </form>
+        </div>
+
+        <div id="cart-success" class="cart-success hidden">
+          <div class="success-icon">✓</div>
+          <h3>Pedido registrado</h3>
+          <p>Tu folio de seguimiento es <strong id="success-order-code"></strong></p>
+          <p class="muted">Total registrado: <strong id="success-order-total"></strong></p>
+          <p class="muted">Las obras quedaron reservadas. Puedes consultar el estado en <strong>Mis Pedidos</strong>.</p>
+          <button class="btn btn-outline btn-full" id="cart-success-orders-btn">Ver Mis Pedidos</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Modal: Crear / Editar Obra -->
+  <div id="artwork-form-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="artwork-form-modal"></div>
+    <div class="modal-panel">
+      <button class="modal-close" data-close-modal="artwork-form-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="art-form-heading">Nueva obra</h3>
+      <form id="artwork-form" class="modal-form">
+        <input type="hidden" id="af-id">
+        <div class="field">
+          <label for="af-title">Título de la obra</label>
+          <input id="af-title" type="text" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="af-dimensions">Dimensiones</label>
+            <input id="af-dimensions" type="text" placeholder="ej. 60 × 80 cm" required>
+          </div>
+          <div class="field">
+            <label for="af-price">Precio (MXN)</label>
+            <input id="af-price" type="number" min="0" step="50" required>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="af-category">Categoría</label>
+            <select id="af-category"></select>
+          </div>
+          <div class="field">
+            <label for="af-status">Estado</label>
+            <select id="af-status">
+              <option value="disponible">Disponible</option>
+              <option value="reservada">Reservada</option>
+              <option value="vendida">Vendida</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="af-technique">Técnica</label>
+            <input id="af-technique" type="text" placeholder="Óleo sobre lienzo" required>
+          </div>
+          <div class="field">
+            <label for="af-artist">Artista</label>
+            <input id="af-artist" type="text" value="Galán">
+          </div>
+        </div>
+        <div class="field">
+          <label for="af-description">Descripción curatorial</label>
+          <textarea id="af-description" rows="3"></textarea>
+        </div>
+        <div class="field">
+          <label for="af-image">Imagen (JPG, PNG o WebP — opcional al editar)</label>
+          <input id="af-image" type="file" accept=".jpg,.jpeg,.png,.webp">
+        </div>
+        <label class="toggle-row">
+          <input id="af-featured" type="checkbox">
+          <span>Marcar como obra destacada</span>
+        </label>
+        <div id="af-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="artwork-form-modal">Cancelar</button>
+          <button type="submit" class="btn btn-gold">Guardar obra</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Crear / Editar Usuario (Admin) -->
+  <div id="user-form-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="user-form-modal"></div>
+    <div class="modal-panel">
+      <button class="modal-close" data-close-modal="user-form-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="user-form-heading">Nuevo usuario</h3>
+      <form id="user-form" class="modal-form">
+        <input type="hidden" id="uf-id">
+        <div class="field">
+          <label for="uf-name">Nombre completo</label>
+          <input id="uf-name" type="text" required>
+        </div>
+        <div class="field-row" id="uf-ident-row">
+          <div class="field">
+            <label for="uf-username">Usuario</label>
+            <input id="uf-username" type="text" required>
+          </div>
+          <div class="field">
+            <label for="uf-email">Correo electrónico</label>
+            <input id="uf-email" type="email" required>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="uf-role">Rol</label>
+            <select id="uf-role">
+              <option value="cliente">Coleccionista (cliente)</option>
+              <option value="owner">Dueño de la Galería</option>
+              <option value="admin">Administrador</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="uf-password" id="uf-password-label">Contraseña (mín. 8 caracteres)</label>
+            <input id="uf-password" type="password" minlength="8" placeholder="••••••••">
+          </div>
+        </div>
+        <label class="toggle-row" id="uf-active-row">
+          <input id="uf-active" type="checkbox" checked>
+          <span>Cuenta activa</span>
+        </label>
+        <div id="uf-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="user-form-modal">Cancelar</button>
+          <button type="submit" class="btn btn-gold">Guardar usuario</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
