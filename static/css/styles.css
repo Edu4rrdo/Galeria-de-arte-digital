@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0d0c0b;
   --surface: #161412;
   --surface-elevated: #1e1b18;
@@ -201,9 +202,13 @@ button {
   transition: border-color 0.18s ease, background 0.18s ease;
 }
 
-.field select option,
-.catalog-controls select option {
-  background: #1a1816;
+select {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: #1a1816;
   color: var(--ivory);
 }
 
