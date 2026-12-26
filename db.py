@@ -122,6 +122,64 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
         )
 
 
+def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
+    """Reconstruye artworks si el CHECK de status aún no permite 'exhibicion'."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'artworks'"
+    ).fetchone()
+    if not row or not row["sql"]:
+        return
+    if "'exhibicion'" in row["sql"]:
+        return
+
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN")
+        conn.execute(
+            """
+            CREATE TABLE artworks_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                dimensions TEXT NOT NULL,
+                category TEXT NOT NULL,
+                technique TEXT NOT NULL,
+                description TEXT NOT NULL,
+                price_mxn REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'disponible'
+                    CHECK (status IN ('disponible', 'reservada', 'vendida', 'exhibicion')),
+                featured INTEGER NOT NULL DEFAULT 0,
+                image_source TEXT NOT NULL CHECK (image_source IN ('img', 'uploads')),
+                image_filename TEXT NOT NULL,
+                display_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO artworks_new (
+                id, title, artist, dimensions, category, technique, description,
+                price_mxn, status, featured, image_source, image_filename,
+                display_order, created_at, updated_at
+            )
+            SELECT id, title, artist, dimensions, category, technique, description,
+                   price_mxn, status, featured, image_source, image_filename,
+                   display_order, created_at, updated_at
+              FROM artworks
+            """
+        )
+        conn.execute("DROP TABLE artworks")
+        conn.execute("ALTER TABLE artworks_new RENAME TO artworks")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def _migrate_users_columns(conn: sqlite3.Connection) -> None:
     """Agrega de forma idempotente email_verified a bases existentes."""
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
@@ -200,7 +258,7 @@ def init_db() -> None:
                 description TEXT NOT NULL,
                 price_mxn REAL NOT NULL,
                 status TEXT NOT NULL DEFAULT 'disponible'
-                    CHECK (status IN ('disponible', 'reservada', 'vendida')),
+                    CHECK (status IN ('disponible', 'reservada', 'vendida', 'exhibicion')),
                 featured INTEGER NOT NULL DEFAULT 0,
                 image_source TEXT NOT NULL CHECK (image_source IN ('img', 'uploads')),
                 image_filename TEXT NOT NULL,
@@ -275,6 +333,7 @@ def init_db() -> None:
 
         _migrate_users_columns(conn)
         _migrate_orders_columns(conn)
+        _migrate_artworks_status_check(conn)
 
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(

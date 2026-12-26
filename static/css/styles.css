@@ -286,6 +286,12 @@ button {
   border: 1px solid rgba(217, 107, 107, 0.35);
 }
 
+.status-badge.exhibicion {
+  background: rgba(201, 166, 107, 0.18);
+  color: var(--gold-bright);
+  border: 1px solid rgba(201, 166, 107, 0.45);
+}
+
 /* ---- Auth Gate ---- */
 .auth-gate {
   position: relative;
@@ -1799,6 +1805,10 @@ button {
   margin: 8px 0 0;
 }
 
+.art-detail-info .plaque-top {
+  padding-right: 48px;
+}
+
 .art-detail-info h2 {
   font-family: var(--font-serif);
   font-size: 34px;
@@ -2234,6 +2244,12 @@ button {
   .art-detail-grid,
   .artist-intro {
     grid-template-columns: 1fr;
+  }
+  .art-detail-visual .visual-mode-tabs {
+    margin-right: 48px;
+  }
+  .art-detail-info .plaque-top {
+    padding-right: 0;
   }
   .artist-intro {
     padding: 26px 22px;

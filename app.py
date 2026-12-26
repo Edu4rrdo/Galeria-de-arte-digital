@@ -63,7 +63,7 @@ THUMBS_DIR = os.path.join(BASE_DIR, "static", "thumbs")
 
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 VALID_ROLES = {"admin", "owner", "cliente"}
-VALID_ARTWORK_STATUSES = {"disponible", "reservada", "vendida"}
+VALID_ARTWORK_STATUSES = {"disponible", "reservada", "vendida", "exhibicion"}
 VALID_ORDER_STATUSES = {"pendiente", "confirmado", "enviado", "entregado", "cancelado"}
 MP_PAYMENT_METHOD = "Mercado Pago (Tarjeta / MSI / OXXO)"
 VALID_PAYMENT_METHODS = {
@@ -1603,8 +1603,9 @@ def manage_dashboard():
                 SUM(CASE WHEN status = 'disponible' THEN 1 ELSE 0 END) AS available_count,
                 SUM(CASE WHEN status = 'reservada' THEN 1 ELSE 0 END) AS reserved_count,
                 SUM(CASE WHEN status = 'vendida' THEN 1 ELSE 0 END) AS sold_count,
+                SUM(CASE WHEN status = 'exhibicion' THEN 1 ELSE 0 END) AS exhibition_count,
                 COALESCE(SUM(CASE WHEN status = 'disponible' THEN price_mxn ELSE 0 END), 0) AS available_value,
-                COALESCE(SUM(price_mxn), 0) AS catalog_value
+                COALESCE(SUM(CASE WHEN status != 'exhibicion' THEN price_mxn ELSE 0 END), 0) AS catalog_value
             FROM artworks
             """
         ).fetchone()
@@ -1625,6 +1626,7 @@ def manage_dashboard():
                     "available_count": int(stats["available_count"] or 0),
                     "reserved_count": int(stats["reserved_count"] or 0),
                     "sold_count": int(stats["sold_count"] or 0),
+                    "exhibition_count": int(stats["exhibition_count"] or 0),
                     "available_value": float(stats["available_value"] or 0),
                     "catalog_value": float(stats["catalog_value"] or 0),
                     "total_orders": int(order_stats["total_orders"] or 0),
@@ -1658,7 +1660,11 @@ def create_artwork():
     if status not in VALID_ARTWORK_STATUSES:
         return jsonify({"error": "Estado de obra inválido."}), 400
     try:
-        price_mxn = round(float(data.get("price_mxn", 0)), 2)
+        raw_price = data.get("price_mxn", 0)
+        if status == "exhibicion" and (raw_price is None or str(raw_price).strip() == ""):
+            price_mxn = 0.0
+        else:
+            price_mxn = round(float(raw_price), 2)
         if price_mxn < 0:
             raise ValueError()
     except (TypeError, ValueError):
@@ -1739,7 +1745,11 @@ def update_artwork(artwork_id: int):
         if status not in VALID_ARTWORK_STATUSES:
             return jsonify({"error": "Estado de obra inválido."}), 400
         try:
-            price_mxn = round(float(data.get("price_mxn", existing["price_mxn"])), 2)
+            raw_price = data.get("price_mxn", existing["price_mxn"])
+            if status == "exhibicion" and (raw_price is None or str(raw_price).strip() == ""):
+                price_mxn = 0.0
+            else:
+                price_mxn = round(float(raw_price), 2)
             if price_mxn < 0:
                 raise ValueError()
         except (TypeError, ValueError):

@@ -69,6 +69,15 @@
     }).format(Number(value || 0));
   }
 
+  function statusLabel(status) {
+    return {
+      disponible: "Disponible",
+      reservada: "Reservada",
+      vendida: "Vendida",
+      exhibicion: "Solo exhibición",
+    }[status] || status;
+  }
+
   function esc(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -493,12 +502,13 @@
       `${String(state.roomIndex + 1).padStart(2, "0")} / ${String(list.length).padStart(2, "0")}`;
     const statusEl = document.getElementById("exhibit-status");
     statusEl.className = `status-badge ${art.status}`;
-    statusEl.textContent = art.status;
+    statusEl.textContent = statusLabel(art.status);
     document.getElementById("exhibit-category").textContent = art.category;
     document.getElementById("exhibit-title").textContent = art.title;
     document.getElementById("exhibit-meta").textContent = `${art.dimensions} · ${art.technique}`;
     document.getElementById("exhibit-desc").textContent = art.description;
-    document.getElementById("exhibit-price").textContent = fmtMXN(art.price_mxn);
+    document.getElementById("exhibit-price").textContent =
+      art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
 
     const favBtn = document.getElementById("exhibit-fav-btn");
     favBtn.classList.toggle("active", Boolean(art.is_favorite));
@@ -507,7 +517,12 @@
     const inCart = state.cart.includes(art.id);
     if (art.status !== "disponible") {
       addBtn.disabled = true;
-      addBtn.textContent = art.status === "vendida" ? "Obra vendida" : "Obra reservada";
+      addBtn.textContent =
+        art.status === "vendida"
+          ? "Obra vendida"
+          : art.status === "exhibicion"
+            ? "Solo exhibición"
+            : "Obra reservada";
     } else if (inCart) {
       addBtn.disabled = false;
       addBtn.textContent = "En el carrito";
@@ -545,7 +560,8 @@
     document.getElementById("hero-art-img").src = featured.thumb_url;
     document.getElementById("hero-art-img").alt = featured.title;
     document.getElementById("hero-art-title").textContent = featured.title;
-    document.getElementById("hero-art-price").textContent = fmtMXN(featured.price_mxn);
+    document.getElementById("hero-art-price").textContent =
+      featured.status === "exhibicion" ? "Solo exhibición" : fmtMXN(featured.price_mxn);
     document.getElementById("hero-featured-btn").onclick = () => openArtworkDetail(featured.id);
     document.getElementById("catalog-hero-art").onclick = () => openArtworkDetail(featured.id);
   }
@@ -593,14 +609,19 @@
         const inCart = state.cart.includes(art.id);
         const btnLabel =
           art.status !== "disponible"
-            ? art.status === "vendida" ? "Vendida" : "Reservada"
+            ? art.status === "vendida"
+              ? "Vendida"
+              : art.status === "exhibicion"
+                ? "Exhibición"
+                : "Reservada"
             : inCart ? "En carrito" : "Agregar";
+        const priceDisplay = art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
         return `
         <article class="art-card">
           <div class="art-card-media" data-open-art="${art.id}">
             <img src="${art.thumb_url}" alt="${esc(art.title)}" loading="lazy">
             <div class="art-card-badges">
-              <span class="status-badge ${art.status}">${art.status}</span>
+              <span class="status-badge ${art.status}">${statusLabel(art.status)}</span>
               <button class="icon-btn fav-btn ${art.is_favorite ? "active" : ""}" data-fav-art="${art.id}" title="Favorito" aria-label="Favorito">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
               </button>
@@ -611,7 +632,7 @@
             <h3 class="art-card-title" data-open-art="${art.id}">${esc(art.title)}</h3>
             <p class="art-card-meta">${esc(art.dimensions)} · ${esc(art.technique)}</p>
             <div class="art-card-footer">
-              <span class="art-card-price">${fmtMXN(art.price_mxn)}</span>
+              <span class="art-card-price">${priceDisplay}</span>
               <button class="btn ${art.status === "disponible" ? "btn-gold" : "btn-ghost"} btn-sm"
                 data-add-cart="${art.id}" ${art.status !== "disponible" ? "disabled" : ""}>
                 ${btnLabel}
@@ -636,20 +657,28 @@
     document.getElementById("modal-art-category").textContent = art.category;
     const st = document.getElementById("modal-art-status");
     st.className = `status-badge ${art.status}`;
-    st.textContent = art.status;
+    st.textContent = statusLabel(art.status);
     document.getElementById("modal-art-title").textContent = art.title;
     document.getElementById("modal-art-artist").textContent = `Obra original de ${art.artist}`;
     document.getElementById("modal-art-desc").textContent = art.description;
     document.getElementById("modal-art-dimensions").textContent = art.dimensions;
     document.getElementById("modal-art-technique").textContent = art.technique;
     document.getElementById("modal-art-shipping").textContent =
-      `Empaque asegurado (${fmtMXN(state.config.shipping_flat_mxn)})`;
-    document.getElementById("modal-art-price").textContent = fmtMXN(art.price_mxn);
+      art.status === "exhibicion"
+        ? "No disponible para envío"
+        : `Empaque asegurado (${fmtMXN(state.config.shipping_flat_mxn)})`;
+    document.getElementById("modal-art-price").textContent =
+      art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
 
     const addBtn = document.getElementById("modal-art-add-btn");
     if (art.status !== "disponible") {
       addBtn.disabled = true;
-      addBtn.textContent = art.status === "vendida" ? "Obra vendida" : "Obra reservada";
+      addBtn.textContent =
+        art.status === "vendida"
+          ? "Obra vendida"
+          : art.status === "exhibicion"
+            ? "Solo exhibición — No en venta"
+            : "Obra reservada";
     } else if (state.cart.includes(art.id)) {
       addBtn.disabled = false;
       addBtn.textContent = "Ver carrito";
@@ -1126,7 +1155,7 @@
         <div class="kpi-card">
           <div class="kpi-label">Obras en catálogo</div>
           <div class="kpi-value">${m.total_artworks}</div>
-          <div class="kpi-sub">${m.available_count} disponibles · ${m.reserved_count} reservadas · ${m.sold_count} vendidas</div>
+          <div class="kpi-sub">${m.available_count} disp. · ${m.reserved_count} res. · ${m.sold_count} vend. · ${m.exhibition_count || 0} exhib.</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Valor disponible</div>
@@ -1194,8 +1223,8 @@
           </td>
           <td>${esc(a.category)}</td>
           <td>${esc(a.dimensions)}</td>
-          <td><strong>${fmtMXN(a.price_mxn)}</strong></td>
-          <td><span class="status-badge ${a.status}">${a.status}</span></td>
+          <td><strong>${a.status === "exhibicion" ? "—" : fmtMXN(a.price_mxn)}</strong></td>
+          <td><span class="status-badge ${a.status}">${statusLabel(a.status)}</span></td>
           <td>${a.featured ? "Sí" : "No"}</td>
           <td>
             <div class="table-actions">
@@ -1218,6 +1247,7 @@
     document.getElementById("af-price").value = art ? art.price_mxn : "";
     document.getElementById("af-category").value = art ? art.category : (state.config.categories[0] || "");
     document.getElementById("af-status").value = art ? art.status : "disponible";
+    document.getElementById("af-price").required = (art ? art.status : "disponible") !== "exhibicion";
     document.getElementById("af-technique").value = art ? art.technique : "Óleo sobre lienzo";
     document.getElementById("af-artist").value = art ? art.artist : "Galán";
     document.getElementById("af-description").value = art ? art.description : "";
@@ -1827,6 +1857,9 @@
     document.getElementById("manage-art-search").addEventListener("input", renderManageArtworks);
     document.getElementById("new-artwork-btn").addEventListener("click", () => openArtworkForm(null));
     document.getElementById("artwork-form").addEventListener("submit", saveArtworkForm);
+    document.getElementById("af-status").addEventListener("change", (e) => {
+      document.getElementById("af-price").required = e.target.value !== "exhibicion";
+    });
     document.getElementById("settings-form").addEventListener("submit", saveSettings);
     document.getElementById("scroll-to-room-btn").addEventListener("click", () => {
       document.getElementById("virtual-room-anchor").scrollIntoView({ behavior: "smooth", block: "start" });
