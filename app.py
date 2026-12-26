@@ -5,6 +5,7 @@ import hmac
 import os
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -33,6 +34,14 @@ from db import (
     utc_now,
 )
 from mailer import MailerError, is_email_configured, send_verification_email
+from shipping_envia import (
+    EnviaError,
+    estimate_package_from_artwork,
+    generate_shipping_label,
+    is_envia_configured,
+    lookup_mx_postal_code,
+    quote_shipping_rates,
+)
 from payments_mp import (
     MercadoPagoError,
     create_checkout_order,
@@ -267,6 +276,51 @@ def _generate_order_code(conn) -> str:
         seq += 1
 
 
+_QUOTE_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
+_QUOTE_CACHE_TTL_SECONDS = 900
+
+
+def _origin_from_settings(settings: dict) -> dict:
+    return {
+        "name": settings.get("origin_name", "Galería Galán"),
+        "phone": settings.get("origin_phone", "2290000000"),
+        "street": settings.get("origin_street", "Av. Independencia"),
+        "number": settings.get("origin_number", "100"),
+        "district": settings.get("origin_district", "Centro"),
+        "postal_code": settings.get("origin_postal_code", "91700"),
+        "city": settings.get("origin_city", "Veracruz"),
+        "state": settings.get("origin_state", "VE"),
+        "email": settings.get("contact_email", ""),
+    }
+
+
+def _get_cached_or_live_quotes(origin: dict, dest_zip: str, artworks: list[dict], insured: bool) -> tuple[dict, list[dict]]:
+    art_key = tuple(sorted((int(a["id"]), round(float(a["price_mxn"]), 2)) for a in artworks))
+    cache_key = (art_key, dest_zip, bool(insured))
+    dest_info = lookup_mx_postal_code(dest_zip)
+    destination = {
+        "name": "Cliente",
+        "phone": "5500000000",
+        "street": "Centro",
+        "number": "1",
+        "district": (dest_info["suburbs"][0] if dest_info["suburbs"] else "Centro"),
+        "city": dest_info["city"],
+        "state": dest_info["state_code"],
+        "postal_code": dest_info["postal_code"],
+    }
+
+    now_ts = time.time()
+    cached = _QUOTE_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < _QUOTE_CACHE_TTL_SECONDS:
+        return dest_info, cached[1]
+
+    quotes = quote_shipping_rates(origin, destination, artworks, insured=insured)
+    if len(_QUOTE_CACHE) > 200:
+        _QUOTE_CACHE.clear()
+    _QUOTE_CACHE[cache_key] = (now_ts, quotes)
+    return dest_info, quotes
+
+
 def _serialize_order(conn, row) -> dict:
     items = conn.execute(
         """
@@ -277,6 +331,7 @@ def _serialize_order(conn, row) -> dict:
         """,
         (row["id"],),
     ).fetchall()
+    keys = row.keys()
     return {
         "id": row["id"],
         "order_code": row["order_code"],
@@ -297,6 +352,19 @@ def _serialize_order(conn, row) -> dict:
         "mp_payment_id": row["mp_payment_id"],
         "mp_checkout_url": row["mp_checkout_url"],
         "paid_at": row["paid_at"],
+        "dest_postal_code": row["dest_postal_code"] if "dest_postal_code" in keys else "",
+        "dest_city": row["dest_city"] if "dest_city" in keys else "",
+        "dest_state": row["dest_state"] if "dest_state" in keys else "",
+        "dest_district": row["dest_district"] if "dest_district" in keys else "",
+        "dest_street": row["dest_street"] if "dest_street" in keys else "",
+        "dest_number": row["dest_number"] if "dest_number" in keys else "",
+        "shipping_carrier": row["shipping_carrier"] if "shipping_carrier" in keys else "",
+        "shipping_service": row["shipping_service"] if "shipping_service" in keys else "",
+        "shipping_service_name": row["shipping_service_name"] if "shipping_service_name" in keys else "",
+        "shipping_insured": bool(row["shipping_insured"]) if "shipping_insured" in keys else True,
+        "tracking_number": row["tracking_number"] if "tracking_number" in keys else "",
+        "label_url": row["label_url"] if "label_url" in keys else "",
+        "track_url": row["track_url"] if "track_url" in keys else "",
         "created_at": row["created_at"],
         "items": [
             {
@@ -405,16 +473,20 @@ def _serialize_artist(settings: dict) -> dict:
     }
 
 
-def _serialize_public_settings(settings: dict) -> dict:
-    return {
+def _serialize_public_settings(settings: dict, include_origin: bool = False) -> dict:
+    data = {
         "gallery_name": settings["gallery_name"],
         "gallery_tagline": settings["gallery_tagline"],
         "require_login": settings["require_login"] == "true",
         "require_email_verification": settings.get("require_email_verification", "false") == "true",
         "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
+        "shipping_insured_default": settings.get("shipping_insured_default", "true") == "true",
         "contact_email": settings["contact_email"],
         "artist": _serialize_artist(settings),
     }
+    if include_origin:
+        data["origin"] = _origin_from_settings(settings)
+    return data
 
 
 @app.route("/api/public-config")
@@ -429,10 +501,12 @@ def public_config():
                 "require_login": settings["require_login"] == "true",
                 "require_email_verification": settings.get("require_email_verification", "false") == "true",
                 "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
+                "shipping_insured_default": settings.get("shipping_insured_default", "true") == "true",
                 "categories": CATEGORIES,
                 "mercadopago_enabled": is_mp_configured(),
                 "mercadopago_sandbox": is_mp_sandbox(),
                 "email_verification_enabled": is_email_configured(),
+                "envia_enabled": is_envia_configured(),
                 "artist": _serialize_artist(settings),
             }
         )
@@ -1045,6 +1119,66 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
     return _serialize_order(conn, updated), "ok"
 
 
+@app.route("/api/shipping/zipcode/<postal_code>")
+def shipping_zipcode_lookup(postal_code: str):
+    try:
+        info = lookup_mx_postal_code(postal_code)
+        return jsonify(info)
+    except EnviaError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/shipping/quote", methods=["POST"])
+def shipping_quote():
+    if not is_envia_configured():
+        return jsonify({"error": "El cotizador en tiempo real no está configurado en el servidor."}), 503
+
+    data = request.get_json(silent=True) or {}
+    artwork_ids = data.get("artwork_ids") or []
+    postal_code = re.sub(r"\D", "", str(data.get("postal_code") or ""))
+    insured = _parse_bool(data.get("insured", True))
+
+    if not isinstance(artwork_ids, list) or not artwork_ids:
+        return jsonify({"error": "Agrega al menos una obra al carrito para cotizar."}), 400
+    if len(postal_code) != 5:
+        return jsonify({"error": "Ingresa un código postal válido de 5 dígitos."}), 400
+
+    try:
+        unique_ids = list(dict.fromkeys(int(x) for x in artwork_ids))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Lista de obras inválida."}), 400
+
+    conn = get_conn()
+    try:
+        placeholders = ",".join("?" for _ in unique_ids)
+        rows = conn.execute(
+            f"SELECT id, title, dimensions, price_mxn, status FROM artworks WHERE id IN ({placeholders})",
+            unique_ids,
+        ).fetchall()
+        if not rows:
+            return jsonify({"error": "No se encontraron las obras seleccionadas."}), 404
+
+        settings = get_settings(conn)
+        origin = _origin_from_settings(settings)
+        artworks = [dict(r) for r in rows]
+
+        try:
+            dest_info, quotes = _get_cached_or_live_quotes(origin, postal_code, artworks, insured=insured)
+        except EnviaError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        return jsonify(
+            {
+                "destination": dest_info,
+                "insured": insured,
+                "quotes": quotes,
+                "packages": [estimate_package_from_artwork(a) for a in artworks],
+            }
+        )
+    finally:
+        conn.close()
+
+
 @app.route("/api/orders", methods=["POST"])
 @require_auth
 def create_order():
@@ -1063,6 +1197,25 @@ def create_order():
     shipping_address = str(data.get("shipping_address", "")).strip()
     payment_method = str(data.get("payment_method", MP_PAYMENT_METHOD)).strip()
     notes = str(data.get("notes", "")).strip()[:500]
+
+    dest_postal_code = re.sub(r"\D", "", str(data.get("dest_postal_code") or ""))[:5]
+    dest_street = str(data.get("dest_street") or "").strip()[:100]
+    dest_number = str(data.get("dest_number") or "").strip()[:20]
+    dest_district = str(data.get("dest_district") or "").strip()[:80]
+    dest_city = str(data.get("dest_city") or "").strip()[:80]
+    dest_state = str(data.get("dest_state") or "").strip().upper()[:4]
+    shipping_carrier = str(data.get("shipping_carrier") or "").strip().lower()[:40]
+    shipping_service = str(data.get("shipping_service") or "").strip()[:60]
+    shipping_insured = _parse_bool(data.get("shipping_insured", True))
+
+    if not shipping_address and dest_street and dest_postal_code:
+        parts = [f"{dest_street} {dest_number}".strip()]
+        if dest_district:
+            parts.append(f"Col. {dest_district}")
+        if dest_city or dest_state:
+            parts.append(", ".join(p for p in (dest_city, dest_state) if p))
+        parts.append(f"CP {dest_postal_code}")
+        shipping_address = ", ".join(parts)
 
     if len(customer_name) < 2:
         return jsonify({"error": "Indica el nombre completo para el pedido."}), 400
@@ -1107,7 +1260,39 @@ def create_order():
             ), 409
 
         subtotal = round(sum(float(r["price_mxn"]) for r in rows), 2)
-        shipping = round(float(get_setting(conn, "shipping_flat_mxn", "350") or 0), 2)
+        settings = get_settings(conn)
+        shipping_service_name = ""
+
+        # Seguridad: siempre recalcular/verificar la tarifa de envío real en el servidor.
+        if shipping_carrier and shipping_service and len(dest_postal_code) == 5 and is_envia_configured():
+            try:
+                dest_info, quotes = _get_cached_or_live_quotes(
+                    _origin_from_settings(settings),
+                    dest_postal_code,
+                    [dict(r) for r in rows],
+                    insured=shipping_insured,
+                )
+            except EnviaError as exc:
+                return jsonify({"error": str(exc)}), 400
+
+            matched = next(
+                (q for q in quotes if q["carrier"] == shipping_carrier and q["service"] == shipping_service),
+                None,
+            )
+            if matched is None:
+                return jsonify(
+                    {"error": "La opción de envío seleccionada ya no está disponible. Vuelve a cotizar."}
+                ), 409
+
+            shipping = round(float(matched["total_price"]), 2)
+            shipping_service_name = f"{matched['carrier_name']} — {matched['service_name']}"
+            if not dest_city:
+                dest_city = dest_info["city"]
+            if not dest_state:
+                dest_state = dest_info["state_code"]
+        else:
+            shipping = round(float(settings.get("shipping_flat_mxn", "350") or 0), 2)
+
         total = round(subtotal + shipping, 2)
         order_code = _generate_order_code(conn)
         now = utc_now()
@@ -1118,9 +1303,12 @@ def create_order():
             INSERT INTO orders (
                 order_code, user_id, customer_name, customer_email, customer_phone,
                 shipping_address, payment_method, notes, subtotal_mxn, shipping_mxn,
-                total_mxn, status, payment_provider, payment_status, created_at
+                total_mxn, status, payment_provider, payment_status,
+                dest_postal_code, dest_city, dest_state, dest_district, dest_street, dest_number,
+                shipping_carrier, shipping_service, shipping_service_name, shipping_insured,
+                created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, 'pendiente', ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, 'pendiente', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 order_code,
@@ -1135,6 +1323,16 @@ def create_order():
                 shipping,
                 total,
                 provider,
+                dest_postal_code,
+                dest_city,
+                dest_state,
+                dest_district,
+                dest_street,
+                dest_number,
+                shipping_carrier,
+                shipping_service,
+                shipping_service_name,
+                1 if shipping_insured else 0,
                 now,
             ),
         )
@@ -1433,7 +1631,7 @@ def manage_dashboard():
                     "pending_orders": int(order_stats["pending_orders"] or 0),
                     "confirmed_revenue": float(order_stats["confirmed_revenue"] or 0),
                 },
-                "settings": _serialize_public_settings(settings),
+                "settings": _serialize_public_settings(settings, include_origin=True),
             }
         )
     finally:
@@ -1682,6 +1880,103 @@ def update_order_status(order_id: int):
         conn.close()
 
 
+@app.route("/api/manage/orders/<int:order_id>/generate-label", methods=["POST"])
+@require_roles("admin", "owner")
+def manage_generate_label(order_id: int):
+    conn = get_conn()
+    try:
+        order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        if order is None:
+            return jsonify({"error": "Pedido no encontrado."}), 404
+        if order["label_url"]:
+            return jsonify({"order": _serialize_order(conn, order), "already_generated": True})
+
+        carrier = str(order["shipping_carrier"] or "").strip()
+        service = str(order["shipping_service"] or "").strip()
+        dest_cp = str(order["dest_postal_code"] or "").strip()
+        if not carrier or not service or len(dest_cp) != 5:
+            return jsonify(
+                {"error": "Este pedido no tiene paquetería o código postal estructurado de Envia.com."}
+            ), 400
+
+        items = conn.execute(
+            """
+            SELECT oi.artwork_id, oi.title_snapshot AS title, oi.dimensions_snapshot AS dimensions, oi.price_mxn
+              FROM order_items oi
+             WHERE oi.order_id = ?
+            """,
+            (order_id,),
+        ).fetchall()
+        artworks = [dict(it) for it in items]
+        settings = get_settings(conn)
+        origin = _origin_from_settings(settings)
+
+        dest_city = order["dest_city"]
+        dest_state = order["dest_state"]
+        if not dest_city or not dest_state:
+            try:
+                info = lookup_mx_postal_code(dest_cp)
+                dest_city = dest_city or info["city"]
+                dest_state = dest_state or info["state_code"]
+            except EnviaError:
+                pass
+
+        destination = {
+            "name": order["customer_name"],
+            "email": order["customer_email"],
+            "phone": order["customer_phone"],
+            "street": order["dest_street"] or order["shipping_address"],
+            "number": order["dest_number"] or "S/N",
+            "district": order["dest_district"] or "Centro",
+            "city": dest_city,
+            "state": dest_state,
+            "postal_code": dest_cp,
+        }
+
+        try:
+            label_info = generate_shipping_label(
+                origin=origin,
+                destination=destination,
+                artworks=artworks,
+                carrier=carrier,
+                service=service,
+                insured=bool(order["shipping_insured"]),
+                comments=f"Pedido {order['order_code']} — Obra de arte frágil",
+            )
+        except EnviaError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        now = utc_now()
+        conn.execute(
+            """
+            UPDATE orders
+               SET tracking_number = ?,
+                   label_url = ?,
+                   track_url = ?,
+                   status = 'enviado'
+             WHERE id = ?
+            """,
+            (
+                label_info["tracking_number"],
+                label_info["label_url"],
+                label_info["track_url"],
+                order_id,
+            ),
+        )
+        artwork_ids = [r["artwork_id"] for r in items if r["artwork_id"]]
+        if artwork_ids:
+            placeholders = ",".join("?" for _ in artwork_ids)
+            conn.execute(
+                f"UPDATE artworks SET status = 'vendida', updated_at = ? WHERE id IN ({placeholders})",
+                [now, *artwork_ids],
+            )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        return jsonify({"order": _serialize_order(conn, updated), "label": label_info})
+    finally:
+        conn.close()
+
+
 @app.route("/api/manage/settings", methods=["PUT"])
 @require_roles("admin", "owner")
 def update_settings():
@@ -1712,6 +2007,28 @@ def update_settings():
             updates["artist_quote"] = str(data["artist_quote"]).strip()[:240]
         if "artist_bio" in data:
             updates["artist_bio"] = str(data["artist_bio"]).strip()[:1500]
+        if "shipping_insured_default" in data:
+            updates["shipping_insured_default"] = (
+                "true" if _parse_bool(data["shipping_insured_default"]) else "false"
+            )
+        origin_keys = {
+            "origin_name": 80,
+            "origin_phone": 20,
+            "origin_street": 100,
+            "origin_number": 20,
+            "origin_district": 80,
+            "origin_postal_code": 10,
+            "origin_city": 80,
+            "origin_state": 4,
+        }
+        for key, max_len in origin_keys.items():
+            if key in data:
+                val = str(data[key]).strip()[:max_len]
+                if key == "origin_postal_code":
+                    val = re.sub(r"\D", "", val)[:5]
+                elif key == "origin_state":
+                    val = val.upper()[:4]
+                updates[key] = val
         if "shipping_flat_mxn" in data:
             try:
                 ship = round(float(data["shipping_flat_mxn"]), 2)
@@ -1734,7 +2051,7 @@ def update_settings():
             )
         conn.commit()
         settings = get_settings(conn)
-        return jsonify({"settings": _serialize_public_settings(settings)})
+        return jsonify({"settings": _serialize_public_settings(settings, include_origin=True)})
     finally:
         conn.close()
 

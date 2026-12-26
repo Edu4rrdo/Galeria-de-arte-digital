@@ -24,6 +24,7 @@ Plantilla inicial de galería de arte virtual inmersiva con tienda en línea int
 ├── app.py                 # Servidor Flask y API REST
 ├── db.py                  # Esquema SQLite, migraciones y helpers
 ├── payments_mp.py         # Integración Mercado Pago (Checkout Pro + webhooks)
+├── shipping_envia.py      # Integración Envia.com (cotización, seguro y guías PDF)
 ├── mailer.py              # Envío de códigos de verificación (SMTP / Resend)
 ├── catalog_seed.py        # Catálogo inicial de obras en img/
 ├── img/                   # Obras base de la colección
@@ -57,6 +58,7 @@ Variables requeridas en `.env`:
 - `APP_BASE_URL`: URL base pública de la galería (ej. `https://tu-dominio.com`). Para que Mercado Pago active `auto_return` y envíe webhooks automáticamente debe ser `https://`.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_SSL`: servidor SMTP para enviar códigos de verificación de correo (ejemplo con Gmail: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587` y una **Contraseña de aplicación** de Google en `SMTP_PASSWORD`).
 - `RESEND_API_KEY`, `RESEND_FROM` *(opcional)*: alternativa vía API HTTP de Resend en lugar de SMTP.
+- `ENVIA_API_KEY`, `ENVIA_SANDBOX`: token de Envia.com para cotizar envíos exactos por Código Postal (con seguro opcional) y generar guías PDF prepagadas desde el Panel de Gestión (`ENVIA_SANDBOX=false` para tarifas reales).
 
 > **Importante:** Nunca subas `.env`, `data/`, `uploads/`, `static/thumbs/` ni llaves privadas al repositorio. Ya están incluidos en `.gitignore`.
 

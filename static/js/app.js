@@ -9,11 +9,13 @@
       gallery_tagline: "Galería Virtual & Colección Privada",
       require_login: false,
       shipping_flat_mxn: 350,
+      shipping_insured_default: true,
       categories: [],
       mercadopago_enabled: false,
       mercadopago_sandbox: true,
       email_verification_enabled: false,
       require_email_verification: false,
+      envia_enabled: false,
       artist: {
         name: "Galán",
         subtitle: "",
@@ -23,6 +25,9 @@
         photo_url: "",
       },
     },
+    shippingRates: [],
+    selectedRate: null,
+    lastQuotedKey: "",
     pendingVerifyEmail: "",
     resendTimer: null,
     resendCountdown: 0,
@@ -763,11 +768,137 @@
       .join("");
 
     const subtotal = selected.reduce((sum, a) => sum + Number(a.price_mxn), 0);
-    const shipping = Number(state.config.shipping_flat_mxn || 0);
+    const quoteBox = document.getElementById("shipping-quote-box");
+    if (quoteBox) {
+      quoteBox.classList.toggle("hidden", !state.config.envia_enabled);
+      const insCheck = document.getElementById("co-insured");
+      if (insCheck && !quoteBox.dataset.inited) {
+        insCheck.checked = Boolean(state.config.shipping_insured_default !== false);
+        quoteBox.dataset.inited = "1";
+      }
+    }
+    const activeShipping = state.selectedRate
+      ? Number(state.selectedRate.total_price)
+      : Number(state.config.shipping_flat_mxn || 0);
+    const shipLabel = state.selectedRate
+      ? `${fmtMXN(activeShipping)} (${state.selectedRate.carrier_name})`
+      : state.config.envia_enabled
+        ? `${fmtMXN(activeShipping)} (escribe CP para cotizar exacto)`
+        : fmtMXN(activeShipping);
     document.getElementById("cart-subtotal").textContent = fmtMXN(subtotal);
-    document.getElementById("cart-shipping").textContent = fmtMXN(shipping);
-    document.getElementById("cart-total").textContent = fmtMXN(subtotal + shipping);
+    document.getElementById("cart-shipping").textContent = shipLabel;
+    document.getElementById("cart-total").textContent = fmtMXN(subtotal + activeShipping);
     summaryEl.classList.remove("hidden");
+  }
+
+  function renderShippingRates() {
+    const listEl = document.getElementById("shipping-rates-list");
+    const msgEl = document.getElementById("shipping-quote-msg");
+    if (!listEl || !msgEl) return;
+
+    if (!state.shippingRates.length) {
+      listEl.innerHTML = "";
+      return;
+    }
+
+    const insured = document.getElementById("co-insured").checked;
+    listEl.innerHTML = state.shippingRates
+      .map((q, idx) => {
+        const selected =
+          state.selectedRate &&
+          state.selectedRate.carrier === q.carrier &&
+          state.selectedRate.service === q.service;
+        const insNote =
+          insured && q.insurance_cost > 0
+            ? ` · seguro ${fmtMXN(q.insurance_cost)} incl.`
+            : "";
+        return `
+        <label class="rate-option ${selected ? "selected" : ""}">
+          <input type="radio" name="shipping_rate" value="${idx}" ${selected ? "checked" : ""}>
+          <div>
+            <div class="rate-title">
+              <span>${esc(q.carrier_name)} — ${esc(q.service_name)}</span>
+              ${insured ? `<span class="insured-pill">Asegurado</span>` : ""}
+            </div>
+            <div class="rate-sub">Entrega estimada: ${esc(q.delivery_estimate || "2-5 días")}${insNote}</div>
+          </div>
+          <div class="rate-price">${fmtMXN(q.total_price)}</div>
+        </label>`;
+      })
+      .join("");
+    msgEl.textContent = "Tarifas reales cotizadas en Envia.com según medidas y valor de tus obras.";
+  }
+
+  async function lookupCheckoutZip(cp) {
+    const clean = String(cp || "").replace(/\D/g, "");
+    if (clean.length !== 5) return;
+    try {
+      const info = await api(`/api/shipping/zipcode/${clean}`);
+      document.getElementById("co-city").value = info.city || "";
+      document.getElementById("co-state").value = info.state_code || "";
+      const dl = document.getElementById("co-district-list");
+      dl.innerHTML = (info.suburbs || []).map((s) => `<option value="${esc(s)}"></option>`).join("");
+      const distInput = document.getElementById("co-district");
+      if (!distInput.value && info.suburbs && info.suburbs.length) {
+        distInput.value = info.suburbs[0];
+      }
+      if (state.config.envia_enabled) {
+        await quoteCheckoutShipping();
+      }
+    } catch (err) {
+      document.getElementById("shipping-quote-msg").textContent = err.message;
+    }
+  }
+
+  async function quoteCheckoutShipping() {
+    if (!state.config.envia_enabled || !state.cart.length) return;
+    const cp = document.getElementById("co-cp").value.replace(/\D/g, "");
+    const msgEl = document.getElementById("shipping-quote-msg");
+    const listEl = document.getElementById("shipping-rates-list");
+    if (cp.length !== 5) {
+      msgEl.textContent = "Escribe tu código postal de 5 dígitos para cotizar el envío exacto.";
+      return;
+    }
+    const insured = document.getElementById("co-insured").checked;
+    const key = `${[...state.cart].sort().join(",")}:${cp}:${insured}`;
+    if (key === state.lastQuotedKey && state.shippingRates.length) {
+      renderShippingRates();
+      return;
+    }
+
+    msgEl.textContent = "Cotizando tarifas reales con Estafeta, FedEx, DHL y Paquetexpress…";
+    listEl.innerHTML = "";
+    try {
+      const res = await api("/api/shipping/quote", {
+        method: "POST",
+        json: {
+          artwork_ids: state.cart,
+          postal_code: cp,
+          insured,
+        },
+      });
+      state.shippingRates = res.quotes || [];
+      state.selectedRate = state.shippingRates[0] || null;
+      state.lastQuotedKey = key;
+      if (res.destination) {
+        if (!document.getElementById("co-city").value) {
+          document.getElementById("co-city").value = res.destination.city || "";
+        }
+        if (!document.getElementById("co-state").value) {
+          document.getElementById("co-state").value = res.destination.state_code || "";
+        }
+      }
+      if (!state.shippingRates.length) {
+        msgEl.textContent = "No encontramos tarifa automática para ese CP/tamaño. Se aplicará el envío base.";
+      }
+      renderShippingRates();
+      renderCart();
+    } catch (err) {
+      state.shippingRates = [];
+      state.selectedRate = null;
+      msgEl.textContent = err.message;
+      renderCart();
+    }
   }
 
   async function submitCheckout(e) {
@@ -784,18 +915,41 @@
     }
 
     try {
+      const destCp = document.getElementById("co-cp").value.replace(/\D/g, "");
+      const destDistrict = document.getElementById("co-district").value.trim();
+      const destStreet = document.getElementById("co-street").value.trim();
+      const destNumber = document.getElementById("co-number").value.trim();
+      const destCity = document.getElementById("co-city").value.trim();
+      const destState = document.getElementById("co-state").value.trim().toUpperCase();
+      const shippingInsured = document.getElementById("co-insured")
+        ? document.getElementById("co-insured").checked
+        : true;
+      const composedAddress = `${destStreet} ${destNumber}, Col. ${destDistrict}, ${destCity}, ${destState}, CP ${destCp}`;
+
       const res = await api("/api/orders", {
         method: "POST",
         json: {
           artwork_ids: state.cart,
           customer_name: document.getElementById("co-name").value.trim(),
           customer_phone: document.getElementById("co-phone").value.trim(),
-          shipping_address: document.getElementById("co-address").value.trim(),
+          shipping_address: composedAddress,
+          dest_postal_code: destCp,
+          dest_district: destDistrict,
+          dest_street: destStreet,
+          dest_number: destNumber,
+          dest_city: destCity,
+          dest_state: destState,
+          shipping_carrier: state.selectedRate ? state.selectedRate.carrier : "",
+          shipping_service: state.selectedRate ? state.selectedRate.service : "",
+          shipping_insured: shippingInsured,
           payment_method: document.getElementById("co-payment").value,
           notes: document.getElementById("co-notes").value.trim(),
         },
       });
       state.cart = [];
+      state.shippingRates = [];
+      state.selectedRate = null;
+      state.lastQuotedKey = "";
       saveCart();
       await loadArtworks();
 
@@ -864,6 +1018,14 @@
       order.status === "pendiente" &&
       (isMp || order.mp_checkout_url);
 
+    const canGenerateLabel =
+      allowManage &&
+      !order.label_url &&
+      order.shipping_carrier &&
+      order.shipping_service &&
+      order.dest_postal_code &&
+      state.config.envia_enabled;
+
     return `
       <div class="order-card">
         <div class="order-card-head">
@@ -873,6 +1035,11 @@
             ${
               isMp
                 ? `<span class="payment-pill ${esc(order.payment_status || "pendiente")}">MP · ${esc(payLabel)}</span>`
+                : ""
+            }
+            ${
+              order.shipping_service_name
+                ? `<span class="payment-pill">${esc(order.shipping_service_name)}${order.shipping_insured ? " · Asegurado" : ""}</span>`
                 : ""
             }
           </div>
@@ -886,6 +1053,11 @@
             ${
               allowManage && isMp && (order.mp_preference_id || order.mp_payment_id)
                 ? `<button class="btn btn-outline btn-sm" data-sync-order="${esc(order.mp_preference_id || "")}" data-sync-mp="${esc(order.mp_payment_id || "")}" data-sync-code="${esc(order.order_code)}">Verificar MP</button>`
+                : ""
+            }
+            ${
+              canGenerateLabel
+                ? `<button class="btn btn-gold btn-sm" data-gen-label="${order.id}" data-gen-code="${esc(order.order_code)}">Generar guía PDF</button>`
                 : ""
             }
             ${
@@ -911,6 +1083,17 @@
           <span><strong>${esc(order.customer_name)}</strong> · ${esc(order.customer_phone)} · ${esc(order.shipping_address)}</span>
           <span>${esc(order.payment_method)}${(order.mp_payment_id || order.mp_preference_id) ? ` · MP #${esc(order.mp_payment_id || order.mp_preference_id)}` : ""} · ${esc(order.created_at)}</span>
         </div>
+        ${
+          order.tracking_number || order.label_url
+            ? `<div class="tracking-row">
+                <span>📦 Guía: <strong>${esc(order.tracking_number || "Generada")}</strong></span>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  ${order.track_url ? `<a class="btn btn-outline btn-sm" href="${esc(order.track_url)}" target="_blank" rel="noopener noreferrer">Rastrear envío</a>` : ""}
+                  ${allowManage && order.label_url ? `<a class="btn btn-gold btn-sm" href="${esc(order.label_url)}" target="_blank" rel="noopener noreferrer">Descargar guía PDF</a>` : ""}
+                </div>
+               </div>`
+            : ""
+        }
       </div>`;
   }
 
@@ -976,6 +1159,17 @@
       document.getElementById("set-artist-bio").value = art.bio || "";
       state.config.artist = art;
       renderArtistIntro();
+      const orig = s.origin || {};
+      document.getElementById("set-origin-name").value = orig.name || "";
+      document.getElementById("set-origin-phone").value = orig.phone || "";
+      document.getElementById("set-origin-cp").value = orig.postal_code || "";
+      document.getElementById("set-origin-district").value = orig.district || "";
+      document.getElementById("set-origin-street").value = orig.street || "";
+      document.getElementById("set-origin-number").value = orig.number || "";
+      document.getElementById("set-origin-city").value = orig.city || "";
+      document.getElementById("set-origin-state").value = orig.state || "";
+      document.getElementById("set-shipping-insured-default").checked =
+        Boolean(s.shipping_insured_default !== false);
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1120,6 +1314,15 @@
           artist_subtitle: document.getElementById("set-artist-subtitle").value.trim(),
           artist_quote: document.getElementById("set-artist-quote").value.trim(),
           artist_bio: document.getElementById("set-artist-bio").value.trim(),
+          origin_name: document.getElementById("set-origin-name").value.trim(),
+          origin_phone: document.getElementById("set-origin-phone").value.trim(),
+          origin_postal_code: document.getElementById("set-origin-cp").value.replace(/\D/g, ""),
+          origin_district: document.getElementById("set-origin-district").value.trim(),
+          origin_street: document.getElementById("set-origin-street").value.trim(),
+          origin_number: document.getElementById("set-origin-number").value.trim(),
+          origin_city: document.getElementById("set-origin-city").value.trim(),
+          origin_state: document.getElementById("set-origin-state").value.trim().toUpperCase(),
+          shipping_insured_default: document.getElementById("set-shipping-insured-default").checked,
         },
       });
       state.config = { ...state.config, ...res.settings };
@@ -1477,6 +1680,28 @@
           .catch((err) => toast(err.message, "error"));
         return;
       }
+      const genLabelBtn = e.target.closest("[data-gen-label]");
+      if (genLabelBtn) {
+        const oid = genLabelBtn.dataset.genLabel;
+        const code = genLabelBtn.dataset.genCode;
+        if (!confirm(`¿Generar guía PDF real en Envia.com para el pedido ${code}? Esto usará saldo de tu cuenta de Envia.com.`)) {
+          return;
+        }
+        genLabelBtn.disabled = true;
+        genLabelBtn.textContent = "Generando…";
+        api(`/api/manage/orders/${oid}/generate-label`, { method: "POST" })
+          .then(async (res) => {
+            toast(`Guía generada: ${res.order.tracking_number}`, "success");
+            await loadArtworks();
+            await loadManageOrders();
+          })
+          .catch((err) => {
+            toast(err.message, "error");
+            genLabelBtn.disabled = false;
+            genLabelBtn.textContent = "Generar guía PDF";
+          });
+        return;
+      }
     });
 
     // Wall finish switcher
@@ -1553,6 +1778,41 @@
     document.getElementById("cart-backdrop").addEventListener("click", closeCart);
     document.getElementById("checkout-form").addEventListener("submit", submitCheckout);
     document.getElementById("co-payment").addEventListener("change", updatePaymentMethodNote);
+    document.getElementById("co-cp").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 5);
+      if (e.target.value.length === 5) lookupCheckoutZip(e.target.value);
+    });
+    document.getElementById("co-quote-btn").addEventListener("click", () => {
+      state.lastQuotedKey = "";
+      quoteCheckoutShipping();
+    });
+    document.getElementById("co-insured").addEventListener("change", () => {
+      state.lastQuotedKey = "";
+      quoteCheckoutShipping();
+    });
+    document.getElementById("shipping-rates-list").addEventListener("change", (e) => {
+      const radio = e.target.closest("input[name='shipping_rate']");
+      if (!radio) return;
+      const idx = Number(radio.value);
+      state.selectedRate = state.shippingRates[idx] || null;
+      renderShippingRates();
+      renderCart();
+    });
+    document.getElementById("set-origin-cp").addEventListener("input", async (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 5);
+      if (e.target.value.length === 5) {
+        try {
+          const info = await api(`/api/shipping/zipcode/${e.target.value}`);
+          document.getElementById("set-origin-city").value = info.city || "";
+          document.getElementById("set-origin-state").value = info.state_code || "";
+          if (!document.getElementById("set-origin-district").value && info.suburbs?.length) {
+            document.getElementById("set-origin-district").value = info.suburbs[0];
+          }
+        } catch {
+          // ignore
+        }
+      }
+    });
     document.getElementById("cart-success-orders-btn").addEventListener("click", () => {
       closeCart();
       switchView("orders");

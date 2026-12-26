@@ -29,6 +29,15 @@ DEFAULT_SETTINGS = {
         "Puedes editar esta biografía y subir la fotografía del artista desde el Panel de Gestión."
     ),
     "artist_photo": "",
+    "origin_name": "Galería Galán",
+    "origin_phone": "2290000000",
+    "origin_street": "Av. Independencia",
+    "origin_number": "100",
+    "origin_district": "Centro",
+    "origin_postal_code": "91700",
+    "origin_city": "Veracruz",
+    "origin_state": "VE",
+    "shipping_insured_default": "true",
 }
 
 
@@ -130,6 +139,19 @@ def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
         ("mp_payment_id", "TEXT NOT NULL DEFAULT ''"),
         ("mp_checkout_url", "TEXT NOT NULL DEFAULT ''"),
         ("paid_at", "TEXT NOT NULL DEFAULT ''"),
+        ("dest_postal_code", "TEXT NOT NULL DEFAULT ''"),
+        ("dest_city", "TEXT NOT NULL DEFAULT ''"),
+        ("dest_state", "TEXT NOT NULL DEFAULT ''"),
+        ("dest_district", "TEXT NOT NULL DEFAULT ''"),
+        ("dest_street", "TEXT NOT NULL DEFAULT ''"),
+        ("dest_number", "TEXT NOT NULL DEFAULT ''"),
+        ("shipping_carrier", "TEXT NOT NULL DEFAULT ''"),
+        ("shipping_service", "TEXT NOT NULL DEFAULT ''"),
+        ("shipping_service_name", "TEXT NOT NULL DEFAULT ''"),
+        ("shipping_insured", "INTEGER NOT NULL DEFAULT 1"),
+        ("tracking_number", "TEXT NOT NULL DEFAULT ''"),
+        ("label_url", "TEXT NOT NULL DEFAULT ''"),
+        ("track_url", "TEXT NOT NULL DEFAULT ''"),
     ]
     for col, definition in migrations:
         if col not in existing:
@@ -208,6 +230,19 @@ def init_db() -> None:
                 mp_payment_id TEXT NOT NULL DEFAULT '',
                 mp_checkout_url TEXT NOT NULL DEFAULT '',
                 paid_at TEXT NOT NULL DEFAULT '',
+                dest_postal_code TEXT NOT NULL DEFAULT '',
+                dest_city TEXT NOT NULL DEFAULT '',
+                dest_state TEXT NOT NULL DEFAULT '',
+                dest_district TEXT NOT NULL DEFAULT '',
+                dest_street TEXT NOT NULL DEFAULT '',
+                dest_number TEXT NOT NULL DEFAULT '',
+                shipping_carrier TEXT NOT NULL DEFAULT '',
+                shipping_service TEXT NOT NULL DEFAULT '',
+                shipping_service_name TEXT NOT NULL DEFAULT '',
+                shipping_insured INTEGER NOT NULL DEFAULT 1,
+                tracking_number TEXT NOT NULL DEFAULT '',
+                label_url TEXT NOT NULL DEFAULT '',
+                track_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id)
             );

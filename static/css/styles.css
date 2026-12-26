@@ -2054,6 +2054,123 @@ button {
   margin-left: 4px;
 }
 
+/* ---- Envia.com Shipping Quotes ---- */
+.shipping-quote-box {
+  margin: 4px 0 14px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+}
+
+.shipping-quote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.insured-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ivory);
+  cursor: pointer;
+}
+
+.insured-check input {
+  accent-color: var(--gold);
+  width: 15px;
+  height: 15px;
+}
+
+.shipping-rates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rate-option {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(13, 12, 11, 0.72);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.rate-option:hover {
+  border-color: var(--border);
+}
+
+.rate-option.selected {
+  border-color: var(--gold);
+  background: var(--gold-dim);
+}
+
+.rate-option input {
+  accent-color: var(--gold);
+  margin: 0;
+}
+
+.rate-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ivory);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rate-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rate-price {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.insured-pill {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(104, 181, 136, 0.16);
+  color: #8ad6a7;
+  border: 1px solid rgba(104, 181, 136, 0.35);
+}
+
+.shipping-quote-msg {
+  margin: 6px 0 0;
+  font-size: 11px;
+}
+
+.tracking-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
 .cart-success {
   text-align: center;
   padding: 36px 12px;

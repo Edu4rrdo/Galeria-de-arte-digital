@@ -417,6 +417,55 @@
               <textarea id="set-artist-bio" rows="4"></textarea>
             </div>
 
+            <hr class="settings-divider">
+            <h3 class="settings-subtitle">Dirección de Origen (Remitente Envia.com)</h3>
+            <p class="muted" style="font-size:12px;margin:-8px 0 14px">Desde esta dirección se cotizan los envíos y se generan las guías PDF prepagadas.</p>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-name">Nombre / Galería remitente</label>
+                <input id="set-origin-name" type="text" placeholder="Galería Galán">
+              </div>
+              <div class="field">
+                <label for="set-origin-phone">Teléfono de contacto (10 dígitos)</label>
+                <input id="set-origin-phone" type="tel" placeholder="2290000000">
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-cp">Código Postal de origen</label>
+                <input id="set-origin-cp" type="text" inputmode="numeric" maxlength="5" placeholder="ej. 91700">
+              </div>
+              <div class="field">
+                <label for="set-origin-district">Colonia</label>
+                <input id="set-origin-district" type="text" placeholder="Centro">
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-street">Calle</label>
+                <input id="set-origin-street" type="text" placeholder="Av. Independencia">
+              </div>
+              <div class="field">
+                <label for="set-origin-number">Número exterior</label>
+                <input id="set-origin-number" type="text" placeholder="100">
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-city">Ciudad / Municipio</label>
+                <input id="set-origin-city" type="text" placeholder="Veracruz">
+              </div>
+              <div class="field">
+                <label for="set-origin-state">Estado (2 letras, ej. VE, CX, NL)</label>
+                <input id="set-origin-state" type="text" maxlength="4" placeholder="VE">
+              </div>
+            </div>
+            <label class="toggle-row">
+              <input id="set-shipping-insured-default" type="checkbox">
+              <span><strong>Seguro de envío activo por defecto</strong> — incluir cobertura por el valor declarado de cada obra al cotizar en Envia.com.</span>
+            </label>
+
             <button type="submit" class="btn btn-gold">Guardar configuración</button>
           </form>
         </div>
@@ -539,9 +588,48 @@
               <label for="co-phone">Teléfono / WhatsApp</label>
               <input id="co-phone" type="tel" placeholder="ej. 229 000 0000" required>
             </div>
-            <div class="field">
-              <label for="co-address">Dirección completa de entrega</label>
-              <textarea id="co-address" rows="2" placeholder="Calle, número, colonia, ciudad, estado y C.P." required></textarea>
+            <div class="field-row">
+              <div class="field">
+                <label for="co-cp">Código Postal (5 dígitos)</label>
+                <input id="co-cp" type="text" inputmode="numeric" maxlength="5" placeholder="ej. 06600" required>
+              </div>
+              <div class="field">
+                <label for="co-district">Colonia</label>
+                <input id="co-district" type="text" list="co-district-list" placeholder="Se llena con tu CP" required>
+                <datalist id="co-district-list"></datalist>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="co-street">Calle</label>
+                <input id="co-street" type="text" placeholder="Nombre de la calle" required>
+              </div>
+              <div class="field">
+                <label for="co-number">Número ext. / int.</label>
+                <input id="co-number" type="text" placeholder="ej. 222" required>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="co-city">Ciudad</label>
+                <input id="co-city" type="text" placeholder="Ciudad" required>
+              </div>
+              <div class="field">
+                <label for="co-state">Estado</label>
+                <input id="co-state" type="text" maxlength="4" placeholder="CX" required>
+              </div>
+            </div>
+
+            <div id="shipping-quote-box" class="shipping-quote-box hidden">
+              <div class="shipping-quote-head">
+                <label class="insured-check">
+                  <input id="co-insured" type="checkbox" checked>
+                  <span>Envío asegurado (valor declarado)</span>
+                </label>
+                <button type="button" id="co-quote-btn" class="btn btn-outline btn-sm">Cotizar envío</button>
+              </div>
+              <div id="shipping-rates-list" class="shipping-rates-list"></div>
+              <p id="shipping-quote-msg" class="shipping-quote-msg muted"></p>
             </div>
             <div class="field">
               <label for="co-payment">Método de pago</label>
