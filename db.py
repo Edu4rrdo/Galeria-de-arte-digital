@@ -111,15 +111,32 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
             (username, email, full_name, role, password_hash, now),
         )
     else:
-        # Sincroniza rol/estado activo y contraseña definida en entorno al inicializar.
-        conn.execute(
-            """
-            UPDATE users
-               SET role = ?, full_name = ?, password_hash = ?, is_active = 1
-             WHERE id = ?
-            """,
-            (role, full_name, password_hash, existing["id"]),
-        )
+        # Sincroniza rol, correo (si no colisiona con otro usuario), nombre, estado activo y contraseña.
+        email_conflict = conn.execute(
+            "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
+            (email, existing["id"]),
+        ).fetchone()
+        if email_conflict is None:
+            conn.execute(
+                """
+                UPDATE users
+                   SET role = ?, email = ?, full_name = ?, password_hash = ?, is_active = 1
+                 WHERE id = ?
+                """,
+                (role, email, full_name, password_hash, existing["id"]),
+            )
+        else:
+            print(
+                f"[AVISO] No se actualizó el correo de '{role}' a {email} porque ya pertenece a otro usuario."
+            )
+            conn.execute(
+                """
+                UPDATE users
+                   SET role = ?, full_name = ?, password_hash = ?, is_active = 1
+                 WHERE id = ?
+                """,
+                (role, full_name, password_hash, existing["id"]),
+            )
 
 
 def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
