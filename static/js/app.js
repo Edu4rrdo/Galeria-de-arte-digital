@@ -152,7 +152,14 @@
       await loadArtworks();
       showAppShell();
       const handledReturn = await handleMercadoPagoReturn();
-      if (!handledReturn) switchView(state.activeView);
+      if (!handledReturn) {
+        switchView(state.activeView);
+        const initSlug = (document.body.dataset.initialSlug || "").trim();
+        if (initSlug) {
+          const matched = state.artworks.find((a) => a.slug === initSlug);
+          if (matched) openArtworkDetail(matched.id);
+        }
+      }
     } else {
       showAuthGate();
     }
@@ -695,6 +702,17 @@
 
     setDetailVisualMode("original");
     openModal("artwork-modal");
+    const closeBtn = document.querySelector("#artwork-modal .modal-close");
+    if (closeBtn) closeBtn.focus();
+  }
+
+  function stepDetailModal(delta) {
+    if (!state.detailArtwork || !state.artworks.length) return;
+    const pool = state.activeView === "gallery" ? getRoomArtworks() : getFilteredCatalog();
+    const list = pool.length ? pool : state.artworks;
+    const idx = list.findIndex((a) => a.id === state.detailArtwork.id);
+    const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
+    openArtworkDetail(list[nextIdx].id);
   }
 
   function setDetailVisualMode(mode) {
@@ -1766,9 +1784,10 @@
       if (art) toggleFavorite(art.id);
     });
 
-    // Keyboard navigation in virtual gallery
+    // Keyboard navigation in virtual gallery & artwork lightbox
     document.addEventListener("keydown", (e) => {
-      const anyModalOpen = !document.getElementById("artwork-modal").classList.contains("hidden") ||
+      const detailOpen = !document.getElementById("artwork-modal").classList.contains("hidden");
+      const anyOtherModalOpen =
         !document.getElementById("artwork-form-modal").classList.contains("hidden") ||
         !document.getElementById("user-form-modal").classList.contains("hidden") ||
         !document.getElementById("cart-drawer").classList.contains("hidden");
@@ -1779,8 +1798,13 @@
         closeCart();
         return;
       }
-      if (anyModalOpen || state.activeView !== "gallery") return;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (detailOpen) {
+        if (e.key === "ArrowLeft") stepDetailModal(-1);
+        if (e.key === "ArrowRight") stepDetailModal(1);
+        return;
+      }
+      if (anyOtherModalOpen || state.activeView !== "gallery") return;
       if (e.key === "ArrowLeft") stepRoom(-1);
       if (e.key === "ArrowRight") stepRoom(1);
     });
@@ -1803,6 +1827,20 @@
     });
     document.getElementById("modal-art-fav-btn").addEventListener("click", () => {
       if (state.detailArtwork) toggleFavorite(state.detailArtwork.id);
+    });
+    document.getElementById("modal-art-prev").addEventListener("click", () => stepDetailModal(-1));
+    document.getElementById("modal-art-next").addEventListener("click", () => stepDetailModal(1));
+    document.getElementById("modal-art-share-btn").addEventListener("click", async () => {
+      if (!state.detailArtwork) return;
+      const shareUrl = state.detailArtwork.slug
+        ? `${window.location.origin}/obra/${state.detailArtwork.slug}`
+        : window.location.href;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        toast("Enlace de la obra copiado para compartir.", "success");
+      } catch {
+        toast(shareUrl, "info");
+      }
     });
 
     // Cart drawer

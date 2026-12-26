@@ -480,6 +480,18 @@ def add_security_headers(response):
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com data:; "
+        "img-src 'self' data: blob:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'self'; "
+        "base-uri 'self'; "
+        "form-action 'self'",
+    )
     if request.is_secure or app.config.get("SESSION_COOKIE_SECURE"):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
@@ -535,6 +547,54 @@ def index():
         seo_site_name=gallery_name,
         seo_canonical=f"{base_url}/",
         seo_og_image=f"{base_url}/media/og-cover",
+        initial_artwork_slug="",
+    )
+
+
+@app.route("/obra/<slug>")
+def artwork_page(slug: str):
+    conn = get_conn()
+    try:
+        settings = get_settings(conn)
+        require_login = settings.get("require_login", "false") == "true"
+        art = None
+        if not require_login or _current_user(conn) is not None:
+            art = conn.execute(
+                "SELECT slug, title, dimensions, technique, description FROM artworks WHERE slug = ?",
+                (slug,),
+            ).fetchone()
+    finally:
+        conn.close()
+
+    base_url = _resolve_app_base_url()
+    gallery_name = settings.get("gallery_name", "Galán Arte Digital")
+    tagline = settings.get("gallery_tagline", "Galería Virtual & Colección Privada")
+    artist_name = settings.get("artist_name", "Galán")
+
+    if art is None:
+        meta_desc = (
+            f"Explora la colección virtual de obras originales de {artist_name}. "
+            f"{tagline} con certificado de autenticidad y envío asegurado en México."
+        )
+        return render_template(
+            "index.html",
+            seo_title=f"{gallery_name} — Galería Virtual y Colección",
+            seo_description=meta_desc,
+            seo_site_name=gallery_name,
+            seo_canonical=f"{base_url}/",
+            seo_og_image=f"{base_url}/media/og-cover",
+            initial_artwork_slug="",
+        )
+
+    art_desc = f"{art['dimensions']} · {art['technique']}. {art['description']}"
+    return render_template(
+        "index.html",
+        seo_title=f"{art['title']} — {gallery_name}",
+        seo_description=art_desc[:240],
+        seo_site_name=gallery_name,
+        seo_canonical=f"{base_url}/obra/{art['slug']}",
+        seo_og_image=f"{base_url}/media/og-obra/{art['slug']}",
+        initial_artwork_slug=art["slug"],
     )
 
 
@@ -1081,6 +1141,26 @@ def serve_og_cover():
     return send_file(jpg_path, mimetype="image/jpeg", conditional=True, max_age=86400)
 
 
+@app.route("/media/og-obra/<slug>")
+@require_gallery_access
+def serve_artwork_og_image(slug: str):
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT image_source, image_filename FROM artworks WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return jsonify({"error": "Obra no encontrada."}), 404
+    path = _resolve_media_path(row["image_source"], row["image_filename"])
+    if path is None:
+        return jsonify({"error": "Imagen no encontrada."}), 404
+    _, jpg_path = ensure_variants(row["image_source"], row["image_filename"], path, "detail")
+    return send_file(jpg_path, mimetype="image/jpeg", conditional=True, max_age=86400)
+
+
 @app.route("/media/artist")
 def serve_artist_photo():
     conn = get_conn()
@@ -1097,7 +1177,7 @@ def serve_artist_photo():
 
 
 @app.route("/media/<source>/<path:filename>")
-@require_gallery_access
+@require_roles("admin", "owner")
 def serve_media(source: str, filename: str):
     path = _resolve_media_path(source, filename)
     if path is None:
