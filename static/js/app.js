@@ -495,8 +495,9 @@
     if (state.roomIndex < 0) state.roomIndex = list.length - 1;
 
     const art = list[state.roomIndex];
-    imgEl.src = art.thumb_url;
-    imgEl.alt = art.title;
+    imgEl.src = art.detail_url || art.thumb_url;
+    imgEl.decoding = "async";
+    imgEl.alt = `${art.title} — obra original de ${art.artist}`;
 
     document.getElementById("exhibit-counter").textContent =
       `${String(state.roomIndex + 1).padStart(2, "0")} / ${String(list.length).padStart(2, "0")}`;
@@ -535,7 +536,7 @@
       .map(
         (item, idx) => `
         <button class="thumb-item ${idx === state.roomIndex ? "active" : ""}" data-thumb-idx="${idx}" title="${esc(item.title)}">
-          <img src="${item.thumb_url}" alt="${esc(item.title)}" loading="lazy">
+          <img src="${item.thumb_url}" alt="${esc(item.title)}" loading="lazy" decoding="async" width="78" height="62">
         </button>`
       )
       .join("");
@@ -619,7 +620,7 @@
         return `
         <article class="art-card">
           <div class="art-card-media" data-open-art="${art.id}">
-            <img src="${art.thumb_url}" alt="${esc(art.title)}" loading="lazy">
+            <img src="${art.thumb_url}" alt="${esc(art.title)} — ${esc(art.artist)}" loading="lazy" decoding="async">
             <div class="art-card-badges">
               <span class="status-badge ${art.status}">${statusLabel(art.status)}</span>
               <button class="icon-btn fav-btn ${art.is_favorite ? "active" : ""}" data-fav-art="${art.id}" title="Favorito" aria-label="Favorito">
@@ -650,10 +651,12 @@
     if (!art) return;
     state.detailArtwork = art;
 
-    document.getElementById("modal-art-img").src = art.image_url;
-    document.getElementById("modal-art-img").alt = art.title;
+    document.getElementById("modal-art-img").src = art.detail_url || art.image_url;
+    document.getElementById("modal-art-img").decoding = "async";
+    document.getElementById("modal-art-img").alt = `${art.title} — obra original de ${art.artist}`;
     document.getElementById("modal-room-img").src = art.thumb_url;
-    document.getElementById("modal-room-img").alt = art.title;
+    document.getElementById("modal-room-img").decoding = "async";
+    document.getElementById("modal-room-img").alt = `${art.title} en ambiente`;
     document.getElementById("modal-art-category").textContent = art.category;
     const st = document.getElementById("modal-art-status");
     st.className = `status-badge ${art.status}`;
@@ -785,7 +788,7 @@
       .map(
         (art) => `
         <div class="cart-item">
-          <img src="${art.thumb_url}" alt="${esc(art.title)}">
+          <img src="${art.thumb_url}" alt="${esc(art.title)}" loading="lazy" decoding="async" width="72" height="58">
           <div>
             <h4>${esc(art.title)}</h4>
             <p>${esc(art.dimensions)}</p>
@@ -1217,7 +1220,7 @@
         <tr>
           <td>
             <div class="table-art-cell">
-              <img class="table-thumb" src="${a.thumb_url}" alt="">
+              <img class="table-thumb" src="${a.thumb_url}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="52" height="44">
               <div><strong>${esc(a.title)}</strong><div class="muted" style="font-size:11px">${esc(a.technique)}</div></div>
             </div>
           </td>

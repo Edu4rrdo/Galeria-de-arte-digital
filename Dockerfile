@@ -9,7 +9,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY app.py db.py catalog_seed.py payments_mp.py shipping_envia.py mailer.py ./
+COPY templates/ ./templates/
+COPY static/ ./static/
+COPY scripts/ ./scripts/
+COPY img/ ./img/
 
 RUN useradd --create-home --shell /bin/bash appuser \
     && mkdir -p /app/data /app/uploads /app/static/thumbs \
@@ -19,4 +23,4 @@ USER appuser
 
 EXPOSE 8000
 
-CMD ["gunicorn", "--workers", "2", "--bind", "0.0.0.0:8000", "--timeout", "60", "app:app"]
+CMD ["sh", "-c", "python scripts/build_thumbs.py && exec gunicorn --workers 2 --bind 0.0.0.0:8000 --timeout 60 app:app"]

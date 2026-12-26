@@ -26,6 +26,7 @@ Plantilla inicial de galería de arte virtual inmersiva con tienda en línea int
 ├── payments_mp.py         # Integración Mercado Pago (Checkout Pro + webhooks)
 ├── shipping_envia.py      # Integración Envia.com (cotización, seguro y guías PDF)
 ├── mailer.py              # Envío de códigos de verificación (SMTP / Resend)
+├── scripts/build_thumbs.py # Generador idempotente de miniaturas WebP/JPG
 ├── catalog_seed.py        # Catálogo inicial de obras en img/
 ├── img/                   # Obras base de la colección
 ├── templates/index.html   # Interfaz web SPA
@@ -62,6 +63,20 @@ Variables requeridas en `.env`:
 
 > **Importante:** Nunca subas `.env`, `data/`, `uploads/`, `static/thumbs/` ni llaves privadas al repositorio. Ya están incluidos en `.gitignore`.
 
+## Optimización de Imágenes (WebP + Slugs Limpios)
+
+La galería nunca sirve los archivos originales pesados de `img/` en el listado o el recorrido virtual:
+
+- `scripts/build_thumbs.py` genera de forma idempotente derivados **WebP** y **JPEG** de respaldo en `static/thumbs/` (`600px` para tarjetas/tiras y `1200px` para vista de detalle y sala virtual).
+- Cada obra se sirve mediante URL limpia por `slug`: `/media/obra/<slug>/thumb` y `/media/obra/<slug>/detail` con negociación automática `Accept: image/webp` (`Vary: Accept`).
+- Para pre-generar o actualizar miniaturas manualmente en local:
+
+```bash
+python scripts/build_thumbs.py
+```
+
+En Docker, el contenedor ejecuta este script automáticamente al arrancar antes de iniciar `gunicorn`.
+
 ## Ejecución Local
 
 ```bash
@@ -80,6 +95,23 @@ docker compose up -d --build
 ```
 
 El contenedor expone el servicio únicamente en `127.0.0.1:${APP_PORT:-3001}` para ser publicado detrás de un proxy inverso con HTTPS automático.
+
+Para actualizar un despliegue existente:
+
+```bash
+git pull origin main
+docker compose config -q
+docker compose up -d --build
+```
+
+## Seguridad HTTP y Cabeceras
+
+La aplicación envía automáticamente:
+- `X-Content-Type-Options: nosniff`
+- `X-Frame-Options: SAMEORIGIN`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+- `Strict-Transport-Security: max-age=31536000; includeSubDomains` (bajo HTTPS)
 
 Los datos persistentes se conservan en los volúmenes:
 

@@ -1,6 +1,7 @@
 """Envío de correos transaccionales (códigos de verificación) por SMTP o Resend API."""
 
 import html
+import logging
 import os
 import smtplib
 import ssl
@@ -8,6 +9,7 @@ from email.message import EmailMessage
 
 import requests
 
+logger = logging.getLogger(__name__)
 RESEND_API_URL = "https://api.resend.com/emails"
 REQUEST_TIMEOUT = 15
 
@@ -120,9 +122,11 @@ def _send_via_resend(to_email: str, subject: str, text_body: str, html_body: str
             timeout=REQUEST_TIMEOUT,
         )
     except requests.RequestException as exc:
+        logger.warning("Fallo de conexión con Resend API: %s", exc.__class__.__name__)
         raise MailerError("No fue posible conectar con el servicio de correo.") from exc
 
     if resp.status_code not in (200, 201):
+        logger.warning("Resend API rechazó envío con HTTP %s", resp.status_code)
         raise MailerError(f"El servicio de correo rechazó el envío ({resp.status_code}).")
 
 
@@ -149,6 +153,7 @@ def _send_via_smtp(to_email: str, subject: str, text_body: str, html_body: str, 
                 server.login(smtp["user"], smtp["password"])
                 server.send_message(msg)
     except (smtplib.SMTPException, OSError) as exc:
+        logger.warning("Fallo al enviar correo por SMTP (%s:%s): %s", smtp["host"], smtp["port"], exc.__class__.__name__)
         raise MailerError("No fue posible enviar el correo de verificación por SMTP.") from exc
 
 

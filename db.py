@@ -1,7 +1,9 @@
 """Capa de datos SQLite para Galán Arte Digital."""
 
 import os
+import re
 import sqlite3
+import unicodedata
 from datetime import datetime, timezone
 from werkzeug.security import generate_password_hash
 
@@ -139,6 +141,55 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
             )
 
 
+def slugify_title(title: str, fallback: str = "obra") -> str:
+    """Genera un slug URL ASCII limpio sin espacios, acentos ni símbolos."""
+    text = unicodedata.normalize("NFKD", str(title or "")).encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^a-zA-Z0-9]+", "-", text.lower()).strip("-")
+    return text[:80] or fallback
+
+
+def unique_slug(conn: sqlite3.Connection, title: str, exclude_id: int | None = None) -> str:
+    base = slugify_title(title)
+    candidate = base
+    counter = 2
+    while True:
+        if exclude_id is None:
+            row = conn.execute("SELECT 1 FROM artworks WHERE slug = ?", (candidate,)).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM artworks WHERE slug = ? AND id != ?", (candidate, exclude_id)
+            ).fetchone()
+        if row is None:
+            return candidate
+        candidate = f"{base}-{counter}"
+        counter += 1
+
+
+def _migrate_artworks_slug(conn: sqlite3.Connection) -> None:
+    """Agrega y puebla la columna slug en bases existentes de forma idempotente."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(artworks)").fetchall()}
+    if "slug" not in existing:
+        conn.execute("ALTER TABLE artworks ADD COLUMN slug TEXT NOT NULL DEFAULT ''")
+
+    rows = conn.execute("SELECT id, title, slug FROM artworks ORDER BY id ASC").fetchall()
+    used: set[str] = set()
+    for row in rows:
+        cur_slug = (row["slug"] or "").strip()
+        if cur_slug and cur_slug not in used:
+            used.add(cur_slug)
+            continue
+        base = slugify_title(row["title"], fallback=f"obra-{row['id']}")
+        candidate = base
+        idx = 2
+        while candidate in used:
+            candidate = f"{base}-{idx}"
+            idx += 1
+        used.add(candidate)
+        conn.execute("UPDATE artworks SET slug = ? WHERE id = ?", (candidate, row["id"]))
+
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_artworks_slug ON artworks (slug)")
+
+
 def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
     """Reconstruye artworks si el CHECK de status aún no permite 'exhibicion'."""
     row = conn.execute(
@@ -156,6 +207,7 @@ def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
             """
             CREATE TABLE artworks_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL,
                 artist TEXT NOT NULL,
                 dimensions TEXT NOT NULL,
@@ -267,6 +319,7 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS artworks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL,
                 artist TEXT NOT NULL,
                 dimensions TEXT NOT NULL,
@@ -351,6 +404,7 @@ def init_db() -> None:
         _migrate_users_columns(conn)
         _migrate_orders_columns(conn)
         _migrate_artworks_status_check(conn)
+        _migrate_artworks_slug(conn)
 
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
@@ -362,16 +416,18 @@ def init_db() -> None:
         if count == 0:
             now = utc_now()
             for idx, item in enumerate(INITIAL_ARTWORKS, start=1):
+                slug = unique_slug(conn, item["title"])
                 conn.execute(
                     """
                     INSERT INTO artworks (
-                        title, artist, dimensions, category, technique, description,
+                        slug, title, artist, dimensions, category, technique, description,
                         price_mxn, status, featured, image_source, image_filename,
                         display_order, created_at, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'disponible', ?, 'img', ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'disponible', ?, 'img', ?, ?, ?, ?)
                     """,
                     (
+                        slug,
                         item["title"],
                         item.get("artist", ARTIST_DEFAULT),
                         item["dimensions"],

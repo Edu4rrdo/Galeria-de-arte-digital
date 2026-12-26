@@ -31,9 +31,15 @@ from db import (
     get_setting,
     get_settings,
     init_db,
+    unique_slug,
     utc_now,
 )
 from mailer import MailerError, is_email_configured, send_verification_email
+from scripts.build_thumbs import ensure_variants
+
+Image.MAX_IMAGE_PIXELS = 40_000_000
+ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP", "MPO"}
+ALLOWED_MIME_PREFIXES = ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/pjpeg", "application/octet-stream", "")
 from shipping_envia import (
     EnviaError,
     estimate_package_from_artwork,
@@ -167,9 +173,18 @@ def _media_urls(source: str, filename: str) -> tuple[str, str]:
 
 
 def _serialize_artwork(row, favorite_ids=None) -> dict:
-    image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
+    keys = row.keys()
+    slug = (row["slug"] if "slug" in keys else "") or ""
+    if slug:
+        thumb_url = f"/media/obra/{slug}/thumb"
+        detail_url = f"/media/obra/{slug}/detail"
+        image_url = detail_url
+    else:
+        image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
+        detail_url = image_url
     return {
         "id": row["id"],
+        "slug": slug,
         "title": row["title"],
         "artist": row["artist"],
         "dimensions": row["dimensions"],
@@ -182,6 +197,7 @@ def _serialize_artwork(row, favorite_ids=None) -> dict:
         "image_source": row["image_source"],
         "image_filename": row["image_filename"],
         "image_url": image_url,
+        "detail_url": detail_url,
         "thumb_url": thumb_url,
         "display_order": row["display_order"],
         "is_favorite": bool(favorite_ids and row["id"] in favorite_ids),
@@ -238,10 +254,23 @@ def _save_uploaded_image(file_storage) -> str:
     if ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise ValueError("Formato de imagen no válido. Usa JPG, PNG o WebP.")
 
+    declared_mime = (file_storage.mimetype or "").strip().lower()
+    if declared_mime and declared_mime not in ALLOWED_MIME_PREFIXES:
+        raise ValueError("El tipo MIME del archivo no corresponde a una imagen válida.")
+
     new_name = f"obra_{uuid.uuid4().hex}{'.jpg' if ext == '.jpeg' else ext}"
     target_path = os.path.join(UPLOADS_DIR, new_name)
 
     try:
+        # 1. Verificación estructural real del archivo con Pillow (detecta .txt renombrado a .jpg)
+        file_storage.stream.seek(0)
+        with Image.open(file_storage.stream) as probe:
+            if (probe.format or "").upper() not in ALLOWED_IMAGE_FORMATS:
+                raise ValueError("Formato de imagen real no permitido.")
+            probe.verify()
+
+        # 2. Re-codificación limpia (elimina metadatos peligrosos y limita tamaño)
+        file_storage.stream.seek(0)
         with Image.open(file_storage.stream) as im:
             im = ImageOps.exif_transpose(im)
             if max(im.size) > 2600:
@@ -256,6 +285,14 @@ def _save_uploaded_image(file_storage) -> str:
                 if im.mode not in ("RGB", "RGBA"):
                     im = im.convert("RGB")
                 im.save(target_path, format="WEBP", quality=86)
+
+        # 3. Pre-generar miniaturas WebP y JPG inmediatamente
+        ensure_variants("uploads", new_name, target_path, "thumb")
+        ensure_variants("uploads", new_name, target_path, "detail")
+    except ValueError:
+        if os.path.exists(target_path):
+            os.remove(target_path)
+        raise
     except Exception as exc:
         if os.path.exists(target_path):
             os.remove(target_path)
@@ -442,12 +479,63 @@ def add_security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.is_secure or app.config.get("SESSION_COOKIE_SECURE"):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
+
+
+@app.errorhandler(404)
+def handle_404(err):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Recurso no encontrado."}), 404
+    return err
+
+
+@app.errorhandler(405)
+def handle_405(err):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Método HTTP no permitido."}), 405
+    return err
+
+
+@app.errorhandler(413)
+def handle_413(err):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "El archivo excede el límite máximo permitido (16 MB)."}), 413
+    return "Archivo demasiado grande (máximo 16 MB).", 413
+
+
+@app.errorhandler(500)
+def handle_500(err):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Error interno del servidor."}), 500
+    return "Error interno del servidor.", 500
 
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    conn = get_conn()
+    try:
+        settings = get_settings(conn)
+    finally:
+        conn.close()
+    base_url = _resolve_app_base_url()
+    gallery_name = settings.get("gallery_name", "Galán Arte Digital")
+    tagline = settings.get("gallery_tagline", "Galería Virtual & Colección Privada")
+    artist_name = settings.get("artist_name", "Galán")
+    meta_desc = (
+        f"Explora la colección virtual de obras originales de {artist_name}. "
+        f"{tagline} con certificado de autenticidad y envío asegurado en México."
+    )
+    return render_template(
+        "index.html",
+        seo_title=f"{gallery_name} — Galería Virtual y Colección",
+        seo_description=meta_desc,
+        seo_site_name=gallery_name,
+        seo_canonical=f"{base_url}/",
+        seo_og_image=f"{base_url}/media/og-cover",
+    )
 
 
 @app.route("/api/health")
@@ -938,6 +1026,61 @@ def toggle_favorite(artwork_id: int):
         conn.close()
 
 
+def _send_optimized_variant(source: str, filename: str, variant: str):
+    path = _resolve_media_path(source, filename)
+    if path is None:
+        return jsonify({"error": "Archivo no encontrado."}), 404
+    try:
+        webp_path, jpg_path = ensure_variants(source, filename, path, variant)
+    except Exception:
+        return send_file(path, conditional=True, max_age=3600)
+
+    accept = (request.headers.get("Accept") or "").lower()
+    if "image/webp" in accept and os.path.isfile(webp_path):
+        resp = send_file(webp_path, mimetype="image/webp", conditional=True, max_age=604800)
+    else:
+        resp = send_file(jpg_path, mimetype="image/jpeg", conditional=True, max_age=604800)
+    resp.headers["Vary"] = "Accept"
+    return resp
+
+
+@app.route("/media/obra/<slug>/<variant>")
+@require_gallery_access
+def serve_artwork_variant(slug: str, variant: str):
+    if variant not in ("thumb", "detail"):
+        return jsonify({"error": "Variante de imagen inválida."}), 404
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT image_source, image_filename FROM artworks WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return jsonify({"error": "Obra no encontrada."}), 404
+    return _send_optimized_variant(row["image_source"], row["image_filename"], variant)
+
+
+@app.route("/media/og-cover")
+def serve_og_cover():
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT image_source, image_filename FROM artworks "
+            "ORDER BY featured DESC, display_order ASC, id ASC LIMIT 1"
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return send_file(os.path.join(BASE_DIR, "static", "apple-touch-icon.png"), mimetype="image/png")
+    path = _resolve_media_path(row["image_source"], row["image_filename"])
+    if path is None:
+        return jsonify({"error": "Imagen no encontrada."}), 404
+    _, jpg_path = ensure_variants(row["image_source"], row["image_filename"], path, "detail")
+    return send_file(jpg_path, mimetype="image/jpeg", conditional=True, max_age=86400)
+
+
 @app.route("/media/artist")
 def serve_artist_photo():
     conn = get_conn()
@@ -965,14 +1108,7 @@ def serve_media(source: str, filename: str):
 @app.route("/media/thumb/<source>/<path:filename>")
 @require_gallery_access
 def serve_thumb(source: str, filename: str):
-    path = _resolve_media_path(source, filename)
-    if path is None:
-        return jsonify({"error": "Archivo no encontrado."}), 404
-    try:
-        thumb_path = _ensure_thumbnail(source, filename, path)
-    except Exception:
-        return send_file(path, conditional=True, max_age=3600)
-    return send_file(thumb_path, mimetype="image/jpeg", conditional=True, max_age=86400)
+    return _send_optimized_variant(source, filename, "thumb")
 
 
 def _resolve_app_base_url() -> str:
@@ -1018,6 +1154,9 @@ def _apply_mp_order_to_order(conn, mp_order_data: dict) -> tuple[dict | None, st
             return None, f"Monto no coincide en orden {mp_order_id}: {tx_amount} vs {order['total_mxn']}"
 
     payment_status, order_status, artwork_status = map_mp_order_status(mp_status, mp_detail)
+    # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
+    if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
+        order_status = order["status"]
     now = utc_now()
     paid_at = order["paid_at"] or (now if (mp_status == "processed" and mp_detail != "refunded") else "")
 
@@ -1086,6 +1225,9 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
             return None, f"Monto no coincide en pago {mp_payment_id}: {tx_amount} vs {order['total_mxn']}"
 
     payment_status, order_status, artwork_status = map_mp_status(mp_status)
+    # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
+    if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
+        order_status = order["status"]
     now = utc_now()
     paid_at = order["paid_at"] or (now if mp_status == "approved" else "")
 
@@ -1682,17 +1824,19 @@ def create_artwork():
     conn = get_conn()
     try:
         max_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) AS m FROM artworks").fetchone()["m"]
+        slug = unique_slug(conn, title)
         now = utc_now()
         cur = conn.execute(
             """
             INSERT INTO artworks (
-                title, artist, dimensions, category, technique, description,
+                slug, title, artist, dimensions, category, technique, description,
                 price_mxn, status, featured, image_source, image_filename,
                 display_order, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploads', ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploads', ?, ?, ?, ?)
             """,
             (
+                slug,
                 title,
                 artist,
                 dimensions,
