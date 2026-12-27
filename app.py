@@ -32,6 +32,7 @@ from catalog_seed import ARTIST_DEFAULT, CATEGORIES
 from db import (
     BASE_DIR,
     ensure_category,
+    generate_certificate_folio,
     get_categories,
     get_categories_with_counts,
     get_conn,
@@ -41,6 +42,7 @@ from db import (
     unique_slug,
     utc_now,
 )
+from certificate_pdf import build_artwork_certificate_pdf
 from mailer import (
     MailerError,
     is_email_configured,
@@ -374,7 +376,7 @@ def _media_urls(source: str, filename: str) -> tuple[str, str]:
     return f"/media/{source}/{encoded}", f"/media/thumb/{source}/{encoded}"
 
 
-def _serialize_artwork(row, favorite_ids=None) -> dict:
+def _serialize_artwork(row, favorite_ids=None, include_folio: bool = False) -> dict:
     keys = row.keys()
     slug = (row["slug"] if "slug" in keys else "") or ""
     if slug:
@@ -384,7 +386,7 @@ def _serialize_artwork(row, favorite_ids=None) -> dict:
     else:
         image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
         detail_url = image_url
-    return {
+    data = {
         "id": row["id"],
         "slug": slug,
         "title": row["title"],
@@ -406,6 +408,9 @@ def _serialize_artwork(row, favorite_ids=None) -> dict:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+    if include_folio and "certificate_folio" in keys:
+        data["certificate_folio"] = row["certificate_folio"] or ""
+    return data
 
 
 def _resolve_media_path(source: str, filename: str):
@@ -2253,11 +2258,12 @@ def list_artworks():
             ).fetchall()
             favorite_ids = {r["artwork_id"] for r in fav_rows}
 
+        can_manage = bool(user is not None and user["role"] in ("admin", "owner"))
         rows = conn.execute(
             f"SELECT * FROM artworks {where_sql} ORDER BY {order_sql}",
             params,
         ).fetchall()
-        artworks = [_serialize_artwork(r, favorite_ids) for r in rows]
+        artworks = [_serialize_artwork(r, favorite_ids, include_folio=can_manage) for r in rows]
         return jsonify({"artworks": artworks, "total": len(artworks), "categories": get_categories(conn) or CATEGORIES})
     finally:
         conn.close()
@@ -2280,7 +2286,8 @@ def get_artwork(artwork_id: int):
             ).fetchone()
             if fav:
                 favorite_ids.add(artwork_id)
-        return jsonify({"artwork": _serialize_artwork(row, favorite_ids)})
+        can_manage = bool(user is not None and user["role"] in ("admin", "owner"))
+        return jsonify({"artwork": _serialize_artwork(row, favorite_ids, include_folio=can_manage)})
     finally:
         conn.close()
 
@@ -3786,9 +3793,14 @@ def create_artwork():
                 now,
             ),
         )
+        folio = generate_certificate_folio(conn, cur.lastrowid)
+        conn.execute(
+            "UPDATE artworks SET certificate_folio = ? WHERE id = ?",
+            (folio, cur.lastrowid),
+        )
         conn.commit()
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (cur.lastrowid,)).fetchone()
-        return jsonify({"artwork": _serialize_artwork(row), "categories": get_categories(conn)}), 201
+        return jsonify({"artwork": _serialize_artwork(row, include_folio=True), "categories": get_categories(conn)}), 201
     finally:
         conn.close()
 
@@ -3882,7 +3894,98 @@ def update_artwork(artwork_id: int):
                 pass
 
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
-        return jsonify({"artwork": _serialize_artwork(row), "categories": get_categories(conn)})
+        return jsonify({"artwork": _serialize_artwork(row, include_folio=True), "categories": get_categories(conn)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/artworks/<int:artwork_id>/certificate.pdf")
+@require_roles("admin", "owner")
+def download_artwork_certificate_pdf(artwork_id: int):
+    limited = _enforce_rate_limit(
+        "manage_cert_pdf",
+        limit=30,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
+
+    raw_order_id = request.args.get("order_id", "").strip()
+    inline_mode = request.args.get("inline", "").strip() in ("1", "true")
+
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        if row is None:
+            return jsonify({"error": "Obra no encontrada."}), 404
+
+        folio = (row["certificate_folio"] or "").strip()
+        if not folio:
+            folio = generate_certificate_folio(conn, artwork_id)
+            conn.execute(
+                "UPDATE artworks SET certificate_folio = ? WHERE id = ?",
+                (folio, artwork_id),
+            )
+            conn.commit()
+
+        order_context = None
+        if raw_order_id:
+            if not raw_order_id.isdigit():
+                return jsonify({"error": "Identificador de pedido inválido."}), 400
+            order_id = int(raw_order_id)
+            ord_row = conn.execute(
+                """
+                SELECT o.id, o.order_code, o.customer_name, o.created_at
+                  FROM orders o
+                  JOIN order_items oi ON oi.order_id = o.id
+                 WHERE o.id = ? AND oi.artwork_id = ?
+                 LIMIT 1
+                """,
+                (order_id, artwork_id),
+            ).fetchone()
+            if ord_row is None:
+                return jsonify({"error": "La obra no pertenece al pedido indicado."}), 400
+            order_context = {
+                "order_code": ord_row["order_code"],
+                "customer_name": ord_row["customer_name"],
+                "created_at": ord_row["created_at"],
+            }
+
+        settings = get_settings(conn)
+        image_path = _resolve_media_path(row["image_source"], row["image_filename"])
+        slug = (row["slug"] or f"obra-{artwork_id}").strip()
+        base_url = request.url_root.rstrip("/")
+        public_url = f"{base_url}/obra/{slug}" if row["slug"] else f"{base_url}/"
+
+        artwork_dict = dict(row)
+        artwork_dict["certificate_folio"] = folio
+
+        pdf_bytes = build_artwork_certificate_pdf(
+            artwork=artwork_dict,
+            settings=settings,
+            image_path=image_path,
+            public_url=public_url,
+            order_context=order_context,
+        )
+
+        safe_folio = re.sub(r"[^A-Za-z0-9-]+", "", folio) or f"obra-{artwork_id}"
+        safe_slug = re.sub(r"[^a-zA-Z0-9-]+", "-", slug).strip("-")[:50] or f"obra-{artwork_id}"
+        filename = f"Certificado-{safe_folio}-{safe_slug}.pdf"
+        disposition = "inline" if inline_mode else "attachment"
+
+        _log_security_event(
+            "certificate_pdf_generated",
+            user_id=session.get("user_id"),
+            artwork_id=artwork_id,
+            folio=folio,
+            order_id=raw_order_id or "-",
+        )
+
+        resp = Response(pdf_bytes, mimetype="application/pdf")
+        resp.headers["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
     finally:
         conn.close()
 

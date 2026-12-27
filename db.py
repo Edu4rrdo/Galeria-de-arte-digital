@@ -2,6 +2,7 @@
 
 import os
 import re
+import secrets
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -201,6 +202,59 @@ def _migrate_artworks_slug(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_artworks_slug ON artworks (slug)")
 
 
+def generate_certificate_folio(
+    conn: sqlite3.Connection, artwork_id: int, year: int | None = None
+) -> str:
+    """Genera un folio único de autenticidad: GAL-COA-<YYYY>-<ID:04d>-<4_HEX>."""
+    if year is None:
+        year = datetime.now(timezone.utc).year
+    while True:
+        suffix = secrets.token_hex(2).upper()
+        candidate = f"GAL-COA-{int(year):04d}-{int(artwork_id):04d}-{suffix}"
+        row = conn.execute(
+            "SELECT 1 FROM artworks WHERE certificate_folio = ?", (candidate,)
+        ).fetchone()
+        if row is None:
+            return candidate
+
+
+def _migrate_artworks_certificate_folio(conn: sqlite3.Connection) -> None:
+    """Agrega y puebla la columna certificate_folio en bases existentes de forma idempotente."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(artworks)").fetchall()}
+    if "certificate_folio" not in existing:
+        conn.execute(
+            "ALTER TABLE artworks ADD COLUMN certificate_folio TEXT NOT NULL DEFAULT ''"
+        )
+
+    rows = conn.execute(
+        "SELECT id, certificate_folio, created_at FROM artworks ORDER BY id ASC"
+    ).fetchall()
+    used: set[str] = set()
+    cur_year = datetime.now(timezone.utc).year
+    for row in rows:
+        cur_folio = (row["certificate_folio"] or "").strip()
+        if cur_folio and cur_folio not in used:
+            used.add(cur_folio)
+            continue
+        raw_created = str(row["created_at"] or "")
+        year = int(raw_created[:4]) if len(raw_created) >= 4 and raw_created[:4].isdigit() else cur_year
+        while True:
+            suffix = secrets.token_hex(2).upper()
+            candidate = f"GAL-COA-{year:04d}-{int(row['id']):04d}-{suffix}"
+            if candidate not in used:
+                break
+        used.add(candidate)
+        conn.execute(
+            "UPDATE artworks SET certificate_folio = ? WHERE id = ?",
+            (candidate, row["id"]),
+        )
+
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_artworks_certificate_folio "
+        "ON artworks (certificate_folio)"
+    )
+
+
 def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
     """Reconstruye artworks si el CHECK de status aún no permite 'exhibicion'."""
     row = conn.execute(
@@ -219,6 +273,7 @@ def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
             CREATE TABLE artworks_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 slug TEXT NOT NULL DEFAULT '',
+                certificate_folio TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL,
                 artist TEXT NOT NULL,
                 dimensions TEXT NOT NULL,
@@ -382,6 +437,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS artworks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 slug TEXT NOT NULL DEFAULT '',
+                certificate_folio TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL,
                 artist TEXT NOT NULL,
                 dimensions TEXT NOT NULL,
@@ -502,6 +558,7 @@ def init_db() -> None:
         _migrate_orders_columns(conn)
         _migrate_artworks_status_check(conn)
         _migrate_artworks_slug(conn)
+        _migrate_artworks_certificate_folio(conn)
 
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
@@ -541,7 +598,7 @@ def init_db() -> None:
             now = utc_now()
             for idx, item in enumerate(INITIAL_ARTWORKS, start=1):
                 slug = unique_slug(conn, item["title"])
-                conn.execute(
+                cur = conn.execute(
                     """
                     INSERT INTO artworks (
                         slug, title, artist, dimensions, category, technique, description,
@@ -565,6 +622,11 @@ def init_db() -> None:
                         now,
                         now,
                     ),
+                )
+                folio = generate_certificate_folio(conn, cur.lastrowid)
+                conn.execute(
+                    "UPDATE artworks SET certificate_folio = ? WHERE id = ?",
+                    (folio, cur.lastrowid),
                 )
 
         _seed_env_account(conn, "admin", "ADMIN")

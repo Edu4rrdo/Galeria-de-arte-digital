@@ -1767,7 +1767,14 @@
             .map(
               (it) => `<div class="order-item-row">
                 <span>${esc(it.title)} <span class="muted">(${esc(it.dimensions)})</span></span>
-                <span>${fmtMXN(it.price_mxn)}</span>
+                <span class="order-item-right">
+                  <strong>${fmtMXN(it.price_mxn)}</strong>
+                  ${
+                    allowManage && it.artwork_id
+                      ? `<button type="button" class="btn btn-outline btn-xs" data-cert-art="${it.artwork_id}" data-cert-order="${order.id}" title="Descargar certificado PDF para este pedido">Certificado PDF</button>`
+                      : ""
+                  }
+                </span>
               </div>`
             )
             .join("")}
@@ -1923,7 +1930,9 @@
     const q = document.getElementById("manage-art-search").value.trim().toLowerCase();
     const list = state.artworks.filter((a) => {
       if (!q) return true;
-      return `${a.title} ${a.category} ${a.dimensions} ${a.status}`.toLowerCase().includes(q);
+      return `${a.title} ${a.category} ${a.dimensions} ${a.status} ${a.certificate_folio || ""}`
+        .toLowerCase()
+        .includes(q);
     });
     const tbody = document.getElementById("manage-artworks-tbody");
     tbody.innerHTML = list
@@ -1933,7 +1942,11 @@
           <td>
             <div class="table-art-cell">
               <img class="table-thumb" src="${a.thumb_url}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="52" height="44">
-              <div><strong>${esc(a.title)}</strong><div class="muted" style="font-size:11px">${esc(a.technique)}</div></div>
+              <div>
+                <strong>${esc(a.title)}</strong>
+                <div class="muted" style="font-size:11px">${esc(a.technique)}</div>
+                ${a.certificate_folio ? `<div class="muted" style="font-size:10.5px;font-family:monospace">Folio: ${esc(a.certificate_folio)}</div>` : ""}
+              </div>
             </div>
           </td>
           <td>${esc(a.category)}</td>
@@ -1943,6 +1956,7 @@
           <td>${a.featured ? "Sí" : "No"}</td>
           <td>
             <div class="table-actions">
+              <button type="button" class="btn btn-gold-outline btn-sm" data-cert-art="${a.id}" title="Descargar certificado de autenticidad y ficha técnica en PDF">Certificado PDF</button>
               <button class="btn btn-outline btn-sm" data-edit-art="${a.id}">Editar</button>
               <button class="btn btn-danger btn-sm" data-del-art="${a.id}">Eliminar</button>
             </div>
@@ -1950,6 +1964,49 @@
         </tr>`
       )
       .join("");
+  }
+
+  async function downloadCertificatePdf(artworkId, orderId, btn) {
+    const prevText = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Generando…";
+    }
+    try {
+      const qs = orderId ? `?order_id=${encodeURIComponent(orderId)}` : "";
+      const res = await fetch(`/api/manage/artworks/${artworkId}/certificate.pdf${qs}`, {
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        let msg = "No se pudo generar el certificado PDF.";
+        try {
+          const data = await res.json();
+          if (data && data.error) msg = data.error;
+        } catch (_) {}
+        toast(msg, "error");
+        return;
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const match = cd.match(/filename="?([^";]+)"?/i);
+      const filename = match ? match[1] : `Certificado-obra-${artworkId}.pdf`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast("Certificado PDF descargado.", "success");
+    } catch (err) {
+      toast(err.message || "Error al descargar el certificado PDF.", "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    }
   }
 
   function openArtworkForm(art = null) {
@@ -2788,6 +2845,15 @@
       const remBtn = e.target.closest("[data-remove-cart]");
       if (remBtn) {
         removeFromCart(Number(remBtn.dataset.removeCart));
+        return;
+      }
+      const certArt = e.target.closest("[data-cert-art]");
+      if (certArt) {
+        downloadCertificatePdf(
+          Number(certArt.dataset.certArt),
+          certArt.dataset.certOrder ? Number(certArt.dataset.certOrder) : null,
+          certArt
+        );
         return;
       }
       const editArt = e.target.closest("[data-edit-art]");

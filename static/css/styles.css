@@ -1806,7 +1806,34 @@ select optgroup {
 
 .table-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.btn-gold-outline {
+  background: transparent;
+  color: var(--gold-light);
+  border: 1px solid rgba(201, 166, 107, 0.55);
+}
+
+.btn-gold-outline:hover:not(:disabled) {
+  background: rgba(201, 166, 107, 0.14);
+  border-color: var(--gold-light);
+  color: var(--text);
+}
+
+.btn-xs {
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.order-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .orders-list {
