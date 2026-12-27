@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=11">
+  <link rel="stylesheet" href="/static/css/styles.css?v=12">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -170,7 +170,6 @@
         <button class="nav-btn" data-nav="catalog">Catálogo &amp; Tienda</button>
         <button class="nav-btn" data-nav="orders" id="nav-orders-btn">Mis Pedidos</button>
         <button class="nav-btn hidden" data-nav="addresses" id="nav-addresses-btn">Mis Direcciones</button>
-        <button class="nav-btn hidden" data-nav="account" id="nav-account-btn">Mi Cuenta</button>
         <button class="nav-btn nav-btn-manage hidden" data-nav="manage" id="nav-manage-btn">Panel de Gestión</button>
       </nav>
 
@@ -185,6 +184,12 @@
             <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
           </svg>
           <span id="cart-count" class="cart-count hidden">0</span>
+        </button>
+        <button id="account-open-btn" class="icon-btn account-btn" title="Mi Cuenta" aria-label="Mi Cuenta">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="8.5" r="4"></circle>
+            <path d="M4.5 20.5c0-3.87 3.36-6.5 7.5-6.5s7.5 2.63 7.5 6.5z"></path>
+          </svg>
         </button>
         <button id="logout-btn" class="btn btn-ghost btn-sm hidden">Salir</button>
         <button id="login-open-btn" class="btn btn-gold btn-sm hidden">Iniciar sesión</button>
@@ -390,10 +395,18 @@
         </div>
 
         <div class="account-summary-bar">
-          <div>
-            <div class="account-summary-name" id="account-summary-name"></div>
-            <div class="muted" style="font-size:13px">
-              @<span id="account-summary-username"></span> · <span id="account-summary-email"></span>
+          <div class="account-summary-left">
+            <div class="account-avatar" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="8.5" r="4"></circle>
+                <path d="M4.5 20.5c0-3.87 3.36-6.5 7.5-6.5s7.5 2.63 7.5 6.5z"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="account-summary-name" id="account-summary-name"></div>
+              <div class="muted" style="font-size:13px">
+                @<span id="account-summary-username"></span> · <span id="account-summary-email"></span>
+              </div>
             </div>
           </div>
           <span class="role-badge" id="account-summary-role"></span>
@@ -1095,6 +1108,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=15"></script>
+  <script src="/static/js/app.js?v=16"></script>
 </body>
 </html>

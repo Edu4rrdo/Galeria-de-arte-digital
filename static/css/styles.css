@@ -471,6 +471,24 @@ select optgroup {
   border: 1px solid var(--border);
 }
 
+.account-summary-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.account-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--gold-bright);
+}
+
 .account-summary-name {
   font-family: var(--font-serif);
   font-size: 26px;
@@ -2319,7 +2337,8 @@ select optgroup {
   padding: 18px 22px 28px;
 }
 
-.cart-btn.active {
+.cart-btn.active,
+.account-btn.active {
   border-color: var(--gold);
   background: var(--gold-dim);
   color: var(--gold-bright);

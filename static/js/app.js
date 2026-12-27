@@ -593,7 +593,6 @@
     const manageBtn = document.getElementById("nav-manage-btn");
     const ordersBtn = document.getElementById("nav-orders-btn");
     const addressesBtn = document.getElementById("nav-addresses-btn");
-    const accountBtn = document.getElementById("nav-account-btn");
     const usersTab = document.getElementById("manage-users-tab");
 
     if (state.user) {
@@ -604,7 +603,6 @@
       loginOpenBtn.classList.add("hidden");
       ordersBtn.classList.remove("hidden");
       if (addressesBtn) addressesBtn.classList.remove("hidden");
-      if (accountBtn) accountBtn.classList.remove("hidden");
       manageBtn.classList.toggle("hidden", !isManager());
       usersTab.classList.toggle("hidden", !isAdmin());
     } else {
@@ -613,7 +611,6 @@
       loginOpenBtn.classList.remove("hidden");
       ordersBtn.classList.add("hidden");
       if (addressesBtn) addressesBtn.classList.add("hidden");
-      if (accountBtn) accountBtn.classList.add("hidden");
       manageBtn.classList.add("hidden");
       usersTab.classList.add("hidden");
     }
@@ -652,6 +649,8 @@
     });
     const cartOpenBtn = document.getElementById("cart-open-btn");
     if (cartOpenBtn) cartOpenBtn.classList.toggle("active", viewName === "cart");
+    const accountOpenBtn = document.getElementById("account-open-btn");
+    if (accountOpenBtn) accountOpenBtn.classList.toggle("active", viewName === "account");
 
     if (viewName === "gallery") renderVirtualRoom();
     if (viewName === "catalog") renderCatalog();
@@ -2322,6 +2321,14 @@
     });
 
     // Mi Cuenta forms
+    document.getElementById("account-open-btn").addEventListener("click", () => {
+      if (state.user) {
+        switchView("account");
+      } else {
+        state.postAuthAction = { type: "view", viewName: "account" };
+        showAuthGate("login");
+      }
+    });
     document.getElementById("user-pill").addEventListener("click", () => {
       if (state.user) switchView("account");
     });
