@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -10,7 +11,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from xml.sax.saxutils import escape as xml_escape
 
 from dotenv import load_dotenv
@@ -106,10 +107,126 @@ if not _secret_key or _secret_key.upper().startswith("CHANGE_ME_"):
 app.config.update(
     SECRET_KEY=_secret_key,
     MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "false").strip().lower() == "true",
 )
+
+_security_logger = logging.getLogger("galan.security")
+if not _security_logger.handlers:
+    _sec_handler = logging.StreamHandler()
+    _sec_handler.setFormatter(logging.Formatter("[SECURITY] %(asctime)s %(message)s"))
+    _security_logger.addHandler(_sec_handler)
+    _security_logger.setLevel(logging.INFO)
+    _security_logger.propagate = False
+
+
+def _mask_email(value: str) -> str:
+    raw = str(value or "").strip()
+    if "@" not in raw:
+        return "***" if raw else ""
+    local, domain = raw.split("@", 1)
+    if len(local) <= 1:
+        return f"*@{domain}"
+    return f"{local[0]}***@{domain}"
+
+
+def _client_ip() -> str:
+    return str(request.remote_addr or "unknown").strip()[:64]
+
+
+def _log_security_event(event: str, **fields) -> None:
+    safe_parts = [f"event={event}", f"ip={_client_ip()}"]
+    for key, val in fields.items():
+        if key in ("email", "identifier"):
+            val_str = _mask_email(str(val)) if "@" in str(val) else f"{str(val)[:2]}***"
+        else:
+            val_str = re.sub(r"[\r\n\t]+", " ", str(val))[:80]
+        safe_parts.append(f"{key}={val_str}")
+    _security_logger.info(" ".join(safe_parts))
+
+
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_STORE: dict[str, list[float]] = {}
+
+
+def _check_rate_limit(bucket: str, key: str, limit: int, window_seconds: int) -> tuple[bool, int]:
+    now = time.monotonic()
+    cutoff = now - window_seconds
+    store_key = f"{bucket}:{key}"
+    with _RATE_LIMIT_LOCK:
+        if len(_RATE_LIMIT_STORE) > 5000:
+            stale_keys = [k for k, vals in _RATE_LIMIT_STORE.items() if not vals or vals[-1] <= cutoff]
+            for sk in stale_keys:
+                _RATE_LIMIT_STORE.pop(sk, None)
+        hits = [ts for ts in _RATE_LIMIT_STORE.get(store_key, []) if ts > cutoff]
+        if len(hits) >= limit:
+            retry_after = max(1, int(hits[0] + window_seconds - now) + 1)
+            _RATE_LIMIT_STORE[store_key] = hits
+            return False, retry_after
+        hits.append(now)
+        _RATE_LIMIT_STORE[store_key] = hits
+        return True, 0
+
+
+def _rate_limit_response(bucket: str, retry_after: int):
+    _log_security_event("rate_limited", bucket=bucket, retry_after=retry_after)
+    resp = jsonify({"error": f"Demasiadas solicitudes. Intenta nuevamente en {retry_after} segundos."})
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(retry_after)
+    return resp
+
+
+def _enforce_rate_limit(bucket: str, limit: int, window_seconds: int, key: str | None = None):
+    ok, retry_after = _check_rate_limit(bucket, key or _client_ip(), limit, window_seconds)
+    if not ok:
+        return _rate_limit_response(bucket, retry_after)
+    return None
+
+
+def _get_csrf_token() -> str:
+    token = session.get("csrf_token")
+    if not token:
+        token = secrets.token_hex(32)
+        session["csrf_token"] = token
+    return token
+
+
+def _start_user_session(user_id: int, session_version: int = 1) -> str:
+    session.clear()
+    session.permanent = True
+    session["user_id"] = int(user_id)
+    session["sv"] = int(session_version or 1)
+    token = secrets.token_hex(32)
+    session["csrf_token"] = token
+    return token
+
+
+def _check_allowed_fields(data: dict, allowed: set[str]) -> str | None:
+    if not isinstance(data, dict):
+        return "Formato de solicitud inválido."
+    unexpected = sorted(str(k) for k in data.keys() if k not in allowed)
+    if unexpected:
+        return f"Campos no permitidos en la solicitud: {', '.join(unexpected[:5])}."
+    return None
+
+
+def _verify_image_magic_bytes(stream, ext: str) -> None:
+    stream.seek(0)
+    header = stream.read(16)
+    stream.seek(0)
+    is_jpeg = header.startswith(b"\xff\xd8\xff")
+    is_png = header.startswith(b"\x89PNG\r\n\x1a\n")
+    is_webp = len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    if ext in (".jpg", ".jpeg") and not is_jpeg:
+        raise ValueError("El contenido del archivo no corresponde a una imagen JPG válida.")
+    if ext == ".png" and not is_png:
+        raise ValueError("El contenido del archivo no corresponde a una imagen PNG válida.")
+    if ext == ".webp" and not is_webp:
+        raise ValueError("El contenido del archivo no corresponde a una imagen WebP válida.")
+    if not (is_jpeg or is_png or is_webp):
+        raise ValueError("El contenido del archivo no corresponde a una imagen JPG, PNG o WebP válida.")
 
 init_db()
 
@@ -168,11 +285,15 @@ def _current_user(conn=None):
         close_conn = True
     try:
         row = conn.execute(
-            "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+            "SELECT id, username, email, full_name, role, is_active, email_verified, session_version, created_at "
             "FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         if row is None or not row["is_active"]:
+            session.clear()
+            return None
+        sess_ver = session.get("sv")
+        if sess_ver is not None and int(sess_ver) != int(row["session_version"] or 1):
             session.clear()
             return None
         return row
@@ -276,7 +397,10 @@ def _save_uploaded_image(file_storage) -> str:
     target_path = os.path.join(UPLOADS_DIR, new_name)
 
     try:
-        # 1. Verificación estructural real del archivo con Pillow (detecta .txt renombrado a .jpg)
+        # 1. Verificación real por magic bytes antes de abrir con Pillow
+        _verify_image_magic_bytes(file_storage.stream, ext)
+
+        # 2. Verificación estructural real del archivo con Pillow (detecta .txt renombrado a .jpg)
         file_storage.stream.seek(0)
         with Image.open(file_storage.stream) as probe:
             if (probe.format or "").upper() not in ALLOWED_IMAGE_FORMATS:
@@ -490,10 +614,53 @@ def require_roles(*roles):
     return decorator
 
 
+@app.before_request
+def csrf_protect():
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    if not request.path.startswith("/api/"):
+        return None
+    if request.path == "/api/webhooks/mercadopago":
+        return None
+
+    allowed_hosts = {request.host.lower()}
+    configured_base = os.environ.get("APP_BASE_URL", "").strip()
+    if configured_base:
+        parsed_base = urlparse(configured_base)
+        if parsed_base.netloc:
+            allowed_hosts.add(parsed_base.netloc.lower())
+
+    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+        _log_security_event("csrf_blocked", reason="sec_fetch_site", path=request.path)
+        return jsonify({"error": "Solicitud bloqueada por política de seguridad (CSRF)."}), 403
+
+    origin = (request.headers.get("Origin") or "").strip()
+    referer = (request.headers.get("Referer") or "").strip()
+    if origin:
+        parsed_origin = urlparse(origin)
+        if parsed_origin.netloc.lower() not in allowed_hosts:
+            _log_security_event("csrf_blocked", reason="origin_mismatch", path=request.path)
+            return jsonify({"error": "Origen no autorizado (CSRF)."}), 403
+    elif referer:
+        parsed_ref = urlparse(referer)
+        if parsed_ref.netloc.lower() not in allowed_hosts:
+            _log_security_event("csrf_blocked", reason="referer_mismatch", path=request.path)
+            return jsonify({"error": "Referencia no autorizada (CSRF)."}), 403
+
+    provided_csrf = (request.headers.get("X-CSRF-Token") or "").strip()
+    if provided_csrf:
+        expected_csrf = session.get("csrf_token") or ""
+        if not expected_csrf or not hmac.compare_digest(provided_csrf, expected_csrf):
+            _log_security_event("csrf_blocked", reason="token_mismatch", path=request.path)
+            return jsonify({"error": "Token de seguridad (CSRF) inválido. Recarga la página."}), 403
+    return None
+
+
 @app.after_request
 def add_security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault(
@@ -504,7 +671,7 @@ def add_security_headers(response):
         "font-src 'self' https://fonts.gstatic.com data:; "
         "img-src 'self' data: blob:; "
         "connect-src 'self'; "
-        "frame-ancestors 'self'; "
+        "frame-ancestors 'none'; "
         "base-uri 'self'; "
         "form-action 'self'",
     )
@@ -865,6 +1032,7 @@ def public_config():
                 "envia_enabled": is_envia_configured(),
                 "artist": _serialize_artist(settings),
                 "social": _serialize_social(settings),
+                "csrf_token": _get_csrf_token(),
             }
         )
     finally:
@@ -875,44 +1043,62 @@ def public_config():
 def auth_me():
     user = _current_user()
     if user is None:
-        return jsonify({"authenticated": False, "user": None})
-    return jsonify({"authenticated": True, "user": _serialize_user(user)})
+        return jsonify({"authenticated": False, "user": None, "csrf_token": _get_csrf_token()})
+    return jsonify({"authenticated": True, "user": _serialize_user(user), "csrf_token": _get_csrf_token()})
 
 
 @app.route("/api/auth/login", methods=["POST"])
 def auth_login():
+    limited = _enforce_rate_limit("login_ip", limit=10, window_seconds=300)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"identifier", "password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     identifier = str(data.get("identifier", "")).strip().lower()
     password = str(data.get("password", ""))
 
     if not identifier or not password:
         return jsonify({"error": "Ingresa tu usuario o correo y tu contraseña."}), 400
 
+    limited_id = _enforce_rate_limit("login_id", limit=8, window_seconds=900, key=f"{_client_ip()}:{identifier[:64]}")
+    if limited_id:
+        return limited_id
+
     conn = get_conn()
     try:
         row = conn.execute(
             """
-            SELECT id, username, email, full_name, role, password_hash, is_active, created_at
+            SELECT id, username, email, full_name, role, password_hash, is_active, session_version, created_at
               FROM users
              WHERE LOWER(username) = ? OR LOWER(email) = ?
             """,
             (identifier, identifier),
         ).fetchone()
         if row is None or not check_password_hash(row["password_hash"], password):
+            _log_security_event("login_failed", identifier=identifier)
             return jsonify({"error": "Credenciales incorrectas."}), 401
         if not row["is_active"]:
+            _log_security_event("login_inactive", user_id=row["id"])
             return jsonify({"error": "Tu cuenta se encuentra desactivada."}), 403
 
-        session.clear()
-        session["user_id"] = row["id"]
-        return jsonify({"authenticated": True, "user": _serialize_user(row)})
+        csrf_token = _start_user_session(row["id"], row["session_version"])
+        _log_security_event("login_success", user_id=row["id"], role=row["role"])
+        return jsonify({"authenticated": True, "user": _serialize_user(row), "csrf_token": csrf_token})
     finally:
         conn.close()
 
 
 @app.route("/api/auth/register", methods=["POST"])
 def auth_register():
+    limited = _enforce_rate_limit("register_ip", limit=12, window_seconds=900)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"full_name", "username", "email", "password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     full_name = str(data.get("full_name", "")).strip()
     username = str(data.get("username", "")).strip().lower()
     email = str(data.get("email", "")).strip().lower()
@@ -955,13 +1141,17 @@ def auth_register():
             )
             conn.commit()
             user_row = conn.execute(
-                "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+                "SELECT id, username, email, full_name, role, is_active, email_verified, session_version, created_at "
                 "FROM users WHERE id = ?",
                 (cur.lastrowid,),
             ).fetchone()
-            session.clear()
-            session["user_id"] = user_row["id"]
-            return jsonify({"authenticated": True, "verification_required": False, "user": _serialize_user(user_row)}), 201
+            csrf_token = _start_user_session(user_row["id"], user_row["session_version"])
+            return jsonify({
+                "authenticated": True,
+                "verification_required": False,
+                "user": _serialize_user(user_row),
+                "csrf_token": csrf_token,
+            }), 201
 
         if not is_email_configured():
             return jsonify(
@@ -1034,7 +1224,13 @@ def auth_register():
 
 @app.route("/api/auth/register/verify", methods=["POST"])
 def auth_register_verify():
+    limited = _enforce_rate_limit("register_verify", limit=12, window_seconds=900)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"email", "code"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     email = str(data.get("email", "")).strip().lower()
     code = str(data.get("code", "")).strip()
 
@@ -1110,19 +1306,21 @@ def auth_register_verify():
         conn.commit()
 
         user_row = conn.execute(
-            "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+            "SELECT id, username, email, full_name, role, is_active, email_verified, session_version, created_at "
             "FROM users WHERE id = ?",
             (cur.lastrowid,),
         ).fetchone()
-        session.clear()
-        session["user_id"] = user_row["id"]
-        return jsonify({"authenticated": True, "user": _serialize_user(user_row)}), 201
+        csrf_token = _start_user_session(user_row["id"], user_row["session_version"])
+        return jsonify({"authenticated": True, "user": _serialize_user(user_row), "csrf_token": csrf_token}), 201
     finally:
         conn.close()
 
 
 @app.route("/api/auth/register/resend", methods=["POST"])
 def auth_register_resend():
+    limited = _enforce_rate_limit("register_resend", limit=10, window_seconds=900)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
     email = str(data.get("email", "")).strip().lower()
     if not _clean_email(email):
@@ -1189,6 +1387,9 @@ def auth_logout():
 
 @app.route("/api/auth/password-reset/request", methods=["POST"])
 def password_reset_request():
+    limited = _enforce_rate_limit("pwreset_req", limit=10, window_seconds=900)
+    if limited:
+        return limited
     if not is_email_configured():
         return jsonify(
             {
@@ -1274,7 +1475,13 @@ def password_reset_request():
 
 @app.route("/api/auth/password-reset/confirm", methods=["POST"])
 def password_reset_confirm():
+    limited = _enforce_rate_limit("pwreset_confirm", limit=12, window_seconds=900)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"identifier", "code", "new_password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     identifier = str(data.get("identifier", "")).strip().lower()
     code = str(data.get("code", "")).strip()
     new_password = str(data.get("new_password", ""))
@@ -1333,13 +1540,20 @@ def password_reset_confirm():
             return jsonify({"error": f"Código incorrecto. Te quedan {remaining} intento(s)."}), 400
 
         new_hash = generate_password_hash(new_password, method="scrypt")
-        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user["id"]))
+        conn.execute(
+            "UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
+            (new_hash, user["id"]),
+        )
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
         conn.commit()
-
-        session.clear()
-        session["user_id"] = user["id"]
-        return jsonify({"authenticated": True, "user": _serialize_user(user)}), 200
+        refreshed = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, email_verified, session_version, created_at "
+            "FROM users WHERE id = ?",
+            (user["id"],),
+        ).fetchone()
+        csrf_token = _start_user_session(refreshed["id"], refreshed["session_version"])
+        _log_security_event("password_reset", user_id=refreshed["id"])
+        return jsonify({"authenticated": True, "user": _serialize_user(refreshed), "csrf_token": csrf_token}), 200
     finally:
         conn.close()
 
@@ -1350,6 +1564,9 @@ def password_reset_confirm():
 @require_auth
 def account_update_profile():
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"full_name"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     full_name = re.sub(r"\s+", " ", str(data.get("full_name") or "").strip())
     if len(full_name) < 2 or len(full_name) > 80:
         return jsonify({"error": "El nombre real debe tener entre 2 y 80 caracteres."}), 400
@@ -1372,7 +1589,13 @@ def account_update_profile():
 @app.route("/api/account/email/request", methods=["POST"])
 @require_auth
 def account_email_request():
+    limited = _enforce_rate_limit("emailchg_req", limit=10, window_seconds=900)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"new_email", "current_password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     new_email = str(data.get("new_email") or "").strip().lower()
     current_password = str(data.get("current_password") or "")
 
@@ -1475,6 +1698,9 @@ def account_email_request():
 @require_auth
 def account_email_confirm():
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"code"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     code = str(data.get("code") or "").strip()
     if not re.match(r"^\d{6}$", code):
         return jsonify({"error": "Ingresa el código numérico de 6 dígitos."}), 400
@@ -1544,7 +1770,13 @@ def account_email_confirm():
 @app.route("/api/account/password", methods=["POST"])
 @require_auth
 def account_change_password():
+    limited = _enforce_rate_limit("pwchg", limit=10, window_seconds=900)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"current_password", "new_password", "confirm_password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     current_password = str(data.get("current_password") or "")
     new_password = str(data.get("new_password") or "")
     confirm_password = str(data.get("confirm_password") or "")
@@ -1569,10 +1801,17 @@ def account_change_password():
             return jsonify({"error": "La contraseña actual es incorrecta."}), 401
 
         new_hash = generate_password_hash(new_password, method="scrypt")
-        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_row["id"]))
+        conn.execute(
+            "UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
+            (new_hash, user_row["id"]),
+        )
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_row["id"],))
         conn.commit()
-        return jsonify({"ok": True}), 200
+        new_sv = conn.execute("SELECT session_version FROM users WHERE id = ?", (user_row["id"],)).fetchone()["session_version"]
+        session["sv"] = int(new_sv)
+        session["csrf_token"] = secrets.token_hex(32)
+        _log_security_event("password_changed", user_id=user_row["id"])
+        return jsonify({"ok": True, "csrf_token": session["csrf_token"]}), 200
     finally:
         conn.close()
 
@@ -1580,6 +1819,9 @@ def account_change_password():
 @app.route("/api/artworks")
 @require_gallery_access
 def list_artworks():
+    limited = _enforce_rate_limit("artworks_list", limit=120, window_seconds=60)
+    if limited:
+        return limited
     category = request.args.get("category", "").strip()
     status = request.args.get("status", "").strip()
     search = request.args.get("search", "").strip()
@@ -2191,6 +2433,9 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
 
 @app.route("/api/shipping/zipcode/<postal_code>")
 def shipping_zipcode_lookup(postal_code: str):
+    limited = _enforce_rate_limit("shipping_zip", limit=40, window_seconds=300)
+    if limited:
+        return limited
     try:
         info = lookup_mx_postal_code(postal_code)
         return jsonify(info)
@@ -2200,6 +2445,9 @@ def shipping_zipcode_lookup(postal_code: str):
 
 @app.route("/api/shipping/quote", methods=["POST"])
 def shipping_quote():
+    limited = _enforce_rate_limit("shipping_quote", limit=40, window_seconds=300)
+    if limited:
+        return limited
     if not is_envia_configured():
         return jsonify({"error": "El cotizador en tiempo real no está configurado en el servidor."}), 503
 
@@ -2252,7 +2500,34 @@ def shipping_quote():
 @app.route("/api/orders", methods=["POST"])
 @require_auth
 def create_order():
+    limited = _enforce_rate_limit("checkout_orders", limit=10, window_seconds=600)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(
+        data,
+        {
+            "artwork_ids",
+            "address_id",
+            "customer_name",
+            "customer_email",
+            "customer_phone",
+            "shipping_address",
+            "dest_postal_code",
+            "dest_street",
+            "dest_number",
+            "dest_district",
+            "dest_city",
+            "dest_state",
+            "shipping_carrier",
+            "shipping_service",
+            "shipping_insured",
+            "payment_method",
+            "notes",
+        },
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
     artwork_ids = data.get("artwork_ids") or []
     if not isinstance(artwork_ids, list) or not artwork_ids:
         return jsonify({"error": "Tu carrito está vacío."}), 400
@@ -2404,6 +2679,11 @@ def create_order():
         now = utc_now()
         provider = "mercadopago" if use_mp else "manual"
 
+        # Reserva atómica para impedir sobreventa / race conditions
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+
         cur = conn.execute(
             """
             INSERT INTO orders (
@@ -2446,6 +2726,16 @@ def create_order():
 
         mp_items = []
         for r in rows:
+            upd = conn.execute(
+                "UPDATE artworks SET status = 'reservada', updated_at = ? WHERE id = ? AND status = 'disponible'",
+                (now, r["id"]),
+            )
+            if upd.rowcount != 1:
+                conn.rollback()
+                _log_security_event("oversell_prevented", artwork_id=r["id"], user_id=user["id"])
+                return jsonify(
+                    {"error": f"La obra “{r['title']}” acaba de ser reservada por otro coleccionista."}
+                ), 409
             conn.execute(
                 """
                 INSERT INTO order_items (
@@ -2454,10 +2744,6 @@ def create_order():
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 (order_id, r["id"], r["title"], r["dimensions"], float(r["price_mxn"])),
-            )
-            conn.execute(
-                "UPDATE artworks SET status = 'reservada', updated_at = ? WHERE id = ?",
-                (now, r["id"]),
             )
             mp_items.append(
                 {
@@ -2503,6 +2789,9 @@ def create_order():
 @app.route("/api/orders/<int:order_id>/mercadopago/checkout", methods=["POST"])
 @require_auth
 def retry_mp_checkout(order_id: int):
+    limited = _enforce_rate_limit("mp_checkout", limit=10, window_seconds=600)
+    if limited:
+        return limited
     conn = get_conn()
     try:
         user = _current_user(conn)
@@ -2560,6 +2849,9 @@ def retry_mp_checkout(order_id: int):
 @app.route("/api/payments/mercadopago/sync", methods=["POST"])
 @require_auth
 def sync_mp_payment():
+    limited = _enforce_rate_limit("mp_sync", limit=20, window_seconds=300)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
     payment_id = str(data.get("payment_id") or "").strip()
     mp_order_id = str(data.get("mp_order_id") or data.get("order_id") or "").strip()
@@ -2639,10 +2931,11 @@ def mercadopago_webhook():
     ).strip().lower()
 
     secret = get_webhook_secret()
+    x_request_id = request.headers.get("x-request-id", "")
     if secret:
         x_signature = request.headers.get("x-signature", "")
-        x_request_id = request.headers.get("x-request-id", "")
         if not verify_webhook_signature(x_signature, x_request_id, data_id, secret):
+            _log_security_event("webhook_invalid_signature", data_id=data_id)
             return jsonify({"error": "Firma de webhook inválida."}), 401
 
     is_order_event = event_type in ("order", "orders", "orders_v2") or data_id.upper().startswith("ORD")
@@ -2677,6 +2970,12 @@ def mercadopago_webhook():
         if updated_order is None:
             print(f"[AVISO MP WEBHOOK] Evento {data_id} ignorado: {reason}")
             return jsonify({"ok": True, "status": "ignored", "reason": reason}), 200
+        event_key = f"{x_request_id or data_id}:{updated_order.get('payment_status', '')}"[:120]
+        conn.execute(
+            "INSERT OR IGNORE INTO webhook_events (event_key, received_at) VALUES (?, ?)",
+            (event_key, utc_now()),
+        )
+        conn.commit()
         return jsonify({"ok": True, "order_code": updated_order["order_code"]}), 200
     finally:
         conn.close()
@@ -2788,6 +3087,12 @@ def list_addresses():
 @require_auth
 def create_address():
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(
+        data,
+        {"label", "recipient_name", "phone", "postal_code", "district", "street", "number", "city", "state", "references_note", "is_default"},
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
     conn = get_conn()
     try:
         user = _current_user(conn)
@@ -2842,6 +3147,12 @@ def create_address():
 @require_auth
 def update_address(addr_id: int):
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(
+        data,
+        {"label", "recipient_name", "phone", "postal_code", "district", "street", "number", "city", "state", "references_note", "is_default"},
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
     conn = get_conn()
     try:
         user = _current_user(conn)
@@ -3632,15 +3943,26 @@ def update_user(user_id: int):
             if len(new_pw) < 8:
                 return jsonify({"error": "La nueva contraseña debe tener al menos 8 caracteres."}), 400
             conn.execute(
-                "UPDATE users SET password_hash = ? WHERE id = ?",
+                "UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
                 (generate_password_hash(new_pw, method="scrypt"), user_id),
             )
 
-        conn.execute(
-            "UPDATE users SET full_name = ?, role = ?, is_active = ? WHERE id = ?",
-            (new_name, new_role, new_active, user_id),
-        )
+        bump_sv = (new_role != target["role"]) or (new_active != target["is_active"])
+        if bump_sv:
+            conn.execute(
+                "UPDATE users SET full_name = ?, role = ?, is_active = ?, session_version = session_version + 1 WHERE id = ?",
+                (new_name, new_role, new_active, user_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE users SET full_name = ?, role = ?, is_active = ? WHERE id = ?",
+                (new_name, new_role, new_active, user_id),
+            )
         conn.commit()
+        if target["id"] == me["id"]:
+            my_sv = conn.execute("SELECT session_version FROM users WHERE id = ?", (me["id"],)).fetchone()["session_version"]
+            session["sv"] = int(my_sv)
+        _log_security_event("admin_user_updated", actor_id=me["id"], target_id=user_id, role=new_role, active=new_active)
         updated = conn.execute(
             "SELECT id, username, email, full_name, role, is_active, created_at FROM users WHERE id = ?",
             (user_id,),

@@ -261,10 +261,12 @@ def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_users_columns(conn: sqlite3.Connection) -> None:
-    """Agrega de forma idempotente email_verified a bases existentes."""
+    """Agrega de forma idempotente email_verified y session_version a bases existentes."""
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "email_verified" not in existing:
         conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
+    if "session_version" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
 
 
 def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
@@ -313,6 +315,7 @@ def init_db() -> None:
                 password_hash TEXT NOT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 email_verified INTEGER NOT NULL DEFAULT 1,
+                session_version INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
 
@@ -438,6 +441,11 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS webhook_events (
+                event_key TEXT PRIMARY KEY,
+                received_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS categories (

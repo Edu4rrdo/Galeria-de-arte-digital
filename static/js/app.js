@@ -33,6 +33,7 @@
     shippingRates: [],
     selectedRate: null,
     lastQuotedKey: "",
+    csrfToken: "",
     pendingVerifyEmail: "",
     resendTimer: null,
     resendCountdown: 0,
@@ -116,7 +117,14 @@
   }
 
   async function api(url, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
     const headers = options.headers ? { ...options.headers } : {};
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+      headers["X-Requested-With"] = "XMLHttpRequest";
+      if (state.csrfToken && !headers["X-CSRF-Token"]) {
+        headers["X-CSRF-Token"] = state.csrfToken;
+      }
+    }
     if (options.json !== undefined) {
       headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(options.json);
@@ -128,6 +136,9 @@
       headers,
     });
     const data = await res.json().catch(() => ({}));
+    if (data && typeof data.csrf_token === "string" && data.csrf_token) {
+      state.csrfToken = data.csrf_token;
+    }
     if (!res.ok) {
       const err = new Error(data.error || `Error HTTP ${res.status}`);
       err.status = res.status;
