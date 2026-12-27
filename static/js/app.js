@@ -1107,7 +1107,13 @@
         : await api("/api/addresses", { method: "POST", json: payload });
       state.addresses = res.addresses || [];
       const saved = res.address;
-      if (saved && (state.selectingAddressForCart || !state.selectedAddressId || state.selectedAddressId === saved.id)) {
+      if (
+        saved &&
+        (state.activeView === "cart" ||
+          state.selectingAddressForCart ||
+          !state.selectedAddressId ||
+          state.selectedAddressId === saved.id)
+      ) {
         state.selectedAddressId = saved.id;
         state.lastQuotedKey = "";
         state.shippingRates = [];
@@ -1116,7 +1122,12 @@
       closeModal("address-form-modal");
       toast(id ? "Dirección actualizada." : "Dirección guardada.", "success");
 
-      if (state.selectingAddressForCart) {
+      if (state.activeView === "cart") {
+        renderCart();
+        if (state.config.envia_enabled && state.cart.length && getSelectedAddress()) {
+          quoteCheckoutShipping();
+        }
+      } else if (state.selectingAddressForCart) {
         state.selectingAddressForCart = false;
         switchView("cart");
       } else {
@@ -2439,8 +2450,6 @@
     // Full-page Cart & Saved Addresses
     document.getElementById("cart-open-btn").addEventListener("click", openCart);
     document.getElementById("cart-add-address-btn").addEventListener("click", () => {
-      state.selectingAddressForCart = true;
-      switchView("addresses");
       openAddressForm(null);
     });
     document.getElementById("cart-change-address-btn").addEventListener("click", () => {
