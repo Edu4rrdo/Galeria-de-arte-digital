@@ -1609,6 +1609,14 @@ def create_order():
     payment_method = str(data.get("payment_method", MP_PAYMENT_METHOD)).strip()
     notes = str(data.get("notes", "")).strip()[:500]
 
+    raw_address_id = data.get("address_id")
+    address_id = None
+    if raw_address_id is not None and str(raw_address_id).strip() != "":
+        try:
+            address_id = int(raw_address_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "ID de dirección inválido."}), 400
+
     dest_postal_code = re.sub(r"\D", "", str(data.get("dest_postal_code") or ""))[:5]
     dest_street = str(data.get("dest_street") or "").strip()[:100]
     dest_number = str(data.get("dest_number") or "").strip()[:20]
@@ -1619,21 +1627,18 @@ def create_order():
     shipping_service = str(data.get("shipping_service") or "").strip()[:60]
     shipping_insured = _parse_bool(data.get("shipping_insured", True))
 
-    if not shipping_address and dest_street and dest_postal_code:
-        parts = [f"{dest_street} {dest_number}".strip()]
-        if dest_district:
-            parts.append(f"Col. {dest_district}")
-        if dest_city or dest_state:
-            parts.append(", ".join(p for p in (dest_city, dest_state) if p))
-        parts.append(f"CP {dest_postal_code}")
-        shipping_address = ", ".join(parts)
+    if address_id is None:
+        if not shipping_address and dest_street and dest_postal_code:
+            shipping_address = _format_address_text(
+                dest_street, dest_number, dest_district, dest_city, dest_state, dest_postal_code
+            )
+        if len(customer_name) < 2:
+            return jsonify({"error": "Indica el nombre completo para el pedido."}), 400
+        if len(customer_phone) < 7:
+            return jsonify({"error": "Indica un teléfono o WhatsApp válido."}), 400
+        if len(shipping_address) < 8:
+            return jsonify({"error": "Indica una dirección de envío completa."}), 400
 
-    if len(customer_name) < 2:
-        return jsonify({"error": "Indica el nombre completo para el pedido."}), 400
-    if len(customer_phone) < 7:
-        return jsonify({"error": "Indica un teléfono o WhatsApp válido."}), 400
-    if len(shipping_address) < 8:
-        return jsonify({"error": "Indica una dirección de envío completa."}), 400
     if payment_method not in VALID_PAYMENT_METHODS:
         payment_method = MP_PAYMENT_METHOD if is_mp_configured() else "Acordar por WhatsApp"
     elif payment_method == "Mercado Pago (Tarjeta / MSI / OXXO)":
@@ -1651,6 +1656,28 @@ def create_order():
     conn = get_conn()
     try:
         user = _current_user(conn)
+
+        if address_id is not None:
+            addr_row = conn.execute(
+                "SELECT * FROM user_addresses WHERE id = ? AND user_id = ?",
+                (address_id, user["id"]),
+            ).fetchone()
+            if addr_row is None:
+                return jsonify({"error": "La dirección seleccionada no existe."}), 404
+            customer_name = addr_row["recipient_name"]
+            customer_phone = addr_row["phone"]
+            dest_postal_code = addr_row["postal_code"]
+            dest_district = addr_row["district"]
+            dest_street = addr_row["street"]
+            dest_number = addr_row["number"]
+            dest_city = addr_row["city"]
+            dest_state = addr_row["state"]
+            shipping_address = _format_address_text(
+                dest_street, dest_number, dest_district, dest_city, dest_state, dest_postal_code
+            )
+            if addr_row["references_note"]:
+                shipping_address = f"{shipping_address} (Ref: {addr_row['references_note']})"
+
         customer_email = str(data.get("customer_email") or user["email"]).strip().lower()
         if not _clean_email(customer_email):
             customer_email = user["email"]
@@ -1990,6 +2017,272 @@ def mercadopago_webhook():
             print(f"[AVISO MP WEBHOOK] Evento {data_id} ignorado: {reason}")
             return jsonify({"ok": True, "status": "ignored", "reason": reason}), 200
         return jsonify({"ok": True, "order_code": updated_order["order_code"]}), 200
+    finally:
+        conn.close()
+
+
+def _format_address_text(
+    street: str, number: str, district: str, city: str, state: str, postal_code: str
+) -> str:
+    parts = [f"{street} {number}".strip()]
+    if district:
+        parts.append(f"Col. {district}")
+    if city or state:
+        parts.append(", ".join(p for p in (city, state) if p))
+    if postal_code:
+        parts.append(f"CP {postal_code}")
+    return ", ".join(parts)
+
+
+def _serialize_address(row) -> dict:
+    return {
+        "id": int(row["id"]),
+        "label": row["label"],
+        "recipient_name": row["recipient_name"],
+        "phone": row["phone"],
+        "postal_code": row["postal_code"],
+        "district": row["district"],
+        "street": row["street"],
+        "number": row["number"],
+        "city": row["city"],
+        "state": row["state"],
+        "references_note": row["references_note"],
+        "is_default": bool(row["is_default"]),
+        "formatted_address": _format_address_text(
+            row["street"], row["number"], row["district"], row["city"], row["state"], row["postal_code"]
+        ),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _validate_address_payload(data: dict, fallback_name: str = "") -> tuple[dict | None, str | None]:
+    label = re.sub(r"\s+", " ", str(data.get("label") or "Casa").strip())[:40] or "Casa"
+    recipient_name = re.sub(r"\s+", " ", str(data.get("recipient_name") or fallback_name).strip())[:80]
+    phone = str(data.get("phone") or "").strip()[:20]
+    postal_code = re.sub(r"\D", "", str(data.get("postal_code") or ""))[:5]
+    district = str(data.get("district") or "").strip()[:80]
+    street = str(data.get("street") or "").strip()[:100]
+    number = str(data.get("number") or "").strip()[:20]
+    city = str(data.get("city") or "").strip()[:80]
+    state = str(data.get("state") or "").strip().upper()[:4]
+    references_note = str(data.get("references_note") or "").strip()[:200]
+    is_default = _parse_bool(data.get("is_default", False))
+
+    if len(recipient_name) < 2:
+        return None, "Indica el nombre de quien recibe el envío."
+    if len(re.sub(r"\D", "", phone)) < 7:
+        return None, "Indica un teléfono o WhatsApp válido."
+    if len(postal_code) != 5:
+        return None, "El código postal debe tener exactamente 5 dígitos."
+    if len(district) < 2:
+        return None, "Indica la colonia."
+    if len(street) < 2:
+        return None, "Indica la calle."
+    if not number:
+        return None, "Indica el número exterior o interior."
+    if len(city) < 2:
+        return None, "Indica la ciudad o municipio."
+    if len(state) < 2:
+        return None, "Indica la clave del estado (ej. VE, CX, NL)."
+
+    return (
+        {
+            "label": label,
+            "recipient_name": recipient_name,
+            "phone": phone,
+            "postal_code": postal_code,
+            "district": district,
+            "street": street,
+            "number": number,
+            "city": city,
+            "state": state,
+            "references_note": references_note,
+            "is_default": is_default,
+        },
+        None,
+    )
+
+
+def _list_user_addresses(conn, user_id: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM user_addresses WHERE user_id = ? ORDER BY is_default DESC, id DESC",
+        (user_id,),
+    ).fetchall()
+    return [_serialize_address(r) for r in rows]
+
+
+@app.route("/api/addresses")
+@require_auth
+def list_addresses():
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        return jsonify({"addresses": _list_user_addresses(conn, user["id"])})
+    finally:
+        conn.close()
+
+
+@app.route("/api/addresses", methods=["POST"])
+@require_auth
+def create_address():
+    data = request.get_json(silent=True) or {}
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        parsed, err = _validate_address_payload(data, fallback_name=user["full_name"])
+        if err:
+            return jsonify({"error": err}), 400
+
+        existing_count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM user_addresses WHERE user_id = ?", (user["id"],)
+        ).fetchone()["cnt"]
+        make_default = 1 if (parsed["is_default"] or existing_count == 0) else 0
+        if make_default:
+            conn.execute("UPDATE user_addresses SET is_default = 0 WHERE user_id = ?", (user["id"],))
+
+        now = utc_now()
+        cur = conn.execute(
+            """
+            INSERT INTO user_addresses (
+                user_id, label, recipient_name, phone, postal_code, district,
+                street, number, city, state, references_note, is_default,
+                created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user["id"],
+                parsed["label"],
+                parsed["recipient_name"],
+                parsed["phone"],
+                parsed["postal_code"],
+                parsed["district"],
+                parsed["street"],
+                parsed["number"],
+                parsed["city"],
+                parsed["state"],
+                parsed["references_note"],
+                make_default,
+                now,
+                now,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM user_addresses WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return jsonify(
+            {"address": _serialize_address(row), "addresses": _list_user_addresses(conn, user["id"])}
+        ), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/addresses/<int:addr_id>", methods=["PUT"])
+@require_auth
+def update_address(addr_id: int):
+    data = request.get_json(silent=True) or {}
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        existing = conn.execute(
+            "SELECT * FROM user_addresses WHERE id = ? AND user_id = ?",
+            (addr_id, user["id"]),
+        ).fetchone()
+        if existing is None:
+            return jsonify({"error": "Dirección no encontrada."}), 404
+
+        parsed, err = _validate_address_payload(data, fallback_name=existing["recipient_name"])
+        if err:
+            return jsonify({"error": err}), 400
+
+        make_default = 1 if parsed["is_default"] else int(existing["is_default"])
+        if make_default:
+            conn.execute(
+                "UPDATE user_addresses SET is_default = 0 WHERE user_id = ? AND id != ?",
+                (user["id"], addr_id),
+            )
+
+        conn.execute(
+            """
+            UPDATE user_addresses
+               SET label = ?, recipient_name = ?, phone = ?, postal_code = ?,
+                   district = ?, street = ?, number = ?, city = ?, state = ?,
+                   references_note = ?, is_default = ?, updated_at = ?
+             WHERE id = ? AND user_id = ?
+            """,
+            (
+                parsed["label"],
+                parsed["recipient_name"],
+                parsed["phone"],
+                parsed["postal_code"],
+                parsed["district"],
+                parsed["street"],
+                parsed["number"],
+                parsed["city"],
+                parsed["state"],
+                parsed["references_note"],
+                make_default,
+                utc_now(),
+                addr_id,
+                user["id"],
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM user_addresses WHERE id = ?", (addr_id,)).fetchone()
+        return jsonify(
+            {"address": _serialize_address(row), "addresses": _list_user_addresses(conn, user["id"])}
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/addresses/<int:addr_id>/default", methods=["POST"])
+@require_auth
+def set_default_address(addr_id: int):
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        existing = conn.execute(
+            "SELECT id FROM user_addresses WHERE id = ? AND user_id = ?",
+            (addr_id, user["id"]),
+        ).fetchone()
+        if existing is None:
+            return jsonify({"error": "Dirección no encontrada."}), 404
+
+        conn.execute("UPDATE user_addresses SET is_default = 0 WHERE user_id = ?", (user["id"],))
+        conn.execute(
+            "UPDATE user_addresses SET is_default = 1, updated_at = ? WHERE id = ? AND user_id = ?",
+            (utc_now(), addr_id, user["id"]),
+        )
+        conn.commit()
+        return jsonify({"addresses": _list_user_addresses(conn, user["id"])})
+    finally:
+        conn.close()
+
+
+@app.route("/api/addresses/<int:addr_id>", methods=["DELETE"])
+@require_auth
+def delete_address(addr_id: int):
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        existing = conn.execute(
+            "SELECT id, is_default FROM user_addresses WHERE id = ? AND user_id = ?",
+            (addr_id, user["id"]),
+        ).fetchone()
+        if existing is None:
+            return jsonify({"error": "Dirección no encontrada."}), 404
+
+        conn.execute("DELETE FROM user_addresses WHERE id = ? AND user_id = ?", (addr_id, user["id"]))
+        if existing["is_default"]:
+            newest = conn.execute(
+                "SELECT id FROM user_addresses WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                (user["id"],),
+            ).fetchone()
+            if newest is not None:
+                conn.execute("UPDATE user_addresses SET is_default = 1 WHERE id = ?", (newest["id"],))
+        conn.commit()
+        return jsonify({"ok": True, "addresses": _list_user_addresses(conn, user["id"])})
     finally:
         conn.close()
 

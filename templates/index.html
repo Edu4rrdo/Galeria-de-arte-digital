@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=7">
+  <link rel="stylesheet" href="/static/css/styles.css?v=8">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -125,6 +125,7 @@
         <button class="nav-btn active" data-nav="gallery">Recorrido Virtual</button>
         <button class="nav-btn" data-nav="catalog">Catálogo &amp; Tienda</button>
         <button class="nav-btn" data-nav="orders" id="nav-orders-btn">Mis Pedidos</button>
+        <button class="nav-btn hidden" data-nav="addresses" id="nav-addresses-btn">Mis Direcciones</button>
         <button class="nav-btn nav-btn-manage hidden" data-nav="manage" id="nav-manage-btn">Panel de Gestión</button>
       </nav>
 
@@ -304,6 +305,122 @@
           <button class="btn btn-outline btn-sm" id="refresh-my-orders">Actualizar</button>
         </div>
         <div id="my-orders-list" class="orders-list"></div>
+      </section>
+
+      <!-- VISTA 3B: MIS DIRECCIONES -->
+      <section id="view-addresses" class="view">
+        <div id="addresses-cart-banner" class="addresses-cart-banner hidden">
+          <span>Elige la dirección de entrega para tu pedido o agrega una nueva.</span>
+          <button type="button" class="btn btn-outline btn-sm" id="addresses-back-cart-btn">← Volver al carrito</button>
+        </div>
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">MI CUENTA</p>
+            <h2>Mis Direcciones</h2>
+          </div>
+          <button type="button" class="btn btn-gold btn-sm" id="new-address-btn">+ Agregar dirección</button>
+        </div>
+        <div id="addresses-list" class="addresses-grid"></div>
+      </section>
+
+      <!-- VISTA 3C: CARRITO COMPLETO -->
+      <section id="view-cart" class="view">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">ADQUISICIÓN</p>
+            <h2>Tu Carrito</h2>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" data-nav="catalog">← Seguir explorando</button>
+        </div>
+
+        <div id="cart-empty" class="empty-state hidden">
+          <p style="margin:0 0 14px">Tu carrito está vacío.<br>Explora el recorrido virtual o el catálogo para seleccionar obras originales.</p>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-gold btn-sm" data-nav="catalog">Explorar catálogo</button>
+            <button type="button" class="btn btn-outline btn-sm" data-nav="gallery">Ir al recorrido virtual</button>
+          </div>
+        </div>
+
+        <div id="cart-layout" class="cart-layout hidden">
+          <div class="cart-main-col">
+            <div class="cart-section-card">
+              <h3 class="cart-section-title">Obras en tu carrito</h3>
+              <div id="cart-items" class="cart-items"></div>
+            </div>
+
+            <div id="cart-address-card" class="cart-section-card">
+              <h3 class="cart-section-title">Dirección de envío</h3>
+              <div id="cart-address-empty" class="cart-address-empty">
+                <p class="muted" style="margin:0">Aún no tienes una dirección de envío seleccionada.</p>
+                <button type="button" id="cart-add-address-btn" class="btn btn-gold btn-sm">+ Agregar dirección</button>
+              </div>
+              <div id="cart-address-selected" class="cart-address-selected hidden">
+                <div class="cart-address-info">
+                  <div class="address-badges" id="cart-addr-badges"></div>
+                  <strong id="cart-addr-recipient"></strong>
+                  <span id="cart-addr-phone" class="muted"></span>
+                  <p id="cart-addr-text"></p>
+                  <p id="cart-addr-refs" class="muted hidden" style="font-size:12px"></p>
+                </div>
+                <button type="button" id="cart-change-address-btn" class="btn btn-outline btn-sm">Cambiar dirección</button>
+              </div>
+            </div>
+
+            <div id="shipping-quote-box" class="cart-section-card shipping-quote-box hidden">
+              <div class="shipping-quote-head">
+                <div>
+                  <h3 class="cart-section-title" style="margin:0 0 4px">Paquetería y envío asegurado</h3>
+                  <label class="insured-check">
+                    <input id="co-insured" type="checkbox" checked>
+                    <span>Envío asegurado (valor declarado de cada obra)</span>
+                  </label>
+                </div>
+                <button type="button" id="co-quote-btn" class="btn btn-outline btn-sm">Recotizar envío</button>
+              </div>
+              <div id="shipping-rates-list" class="shipping-rates-list"></div>
+              <p id="shipping-quote-msg" class="shipping-quote-msg muted"></p>
+            </div>
+          </div>
+
+          <aside class="cart-side-col">
+            <div id="cart-summary" class="cart-summary-card">
+              <h3 class="cart-section-title">Resumen del pedido</h3>
+              <div class="summary-row"><span>Subtotal</span><span id="cart-subtotal"></span></div>
+              <div class="summary-row"><span>Envío asegurado</span><span id="cart-shipping"></span></div>
+              <div class="summary-row total"><span>Total MXN</span><span id="cart-total"></span></div>
+
+              <form id="checkout-form" class="checkout-form">
+                <div class="field">
+                  <label for="co-payment">Método de pago</label>
+                  <select id="co-payment">
+                    <option value="Mercado Pago (Tarjeta / SPEI / MSI / OXXO)">Mercado Pago (Tarjeta / SPEI / MSI / OXXO)</option>
+                    <option value="Acordar por WhatsApp">Acordar por WhatsApp</option>
+                  </select>
+                  <p id="mp-status-note" class="mp-status-note hidden"></p>
+                </div>
+                <div class="field">
+                  <label for="co-notes">Notas adicionales (opcional)</label>
+                  <input id="co-notes" type="text" placeholder="Horario preferente, enmarcado, etc.">
+                </div>
+                <p class="checkout-policy-note">
+                  Verifica tu dirección y código postal antes de pagar. Si cancelas antes de entregar el paquete a paquetería podemos anular la guía; una vez entregado a paquetería, el costo de envío no es reembolsable.
+                </p>
+                <div id="checkout-error" class="form-error hidden"></div>
+                <button type="submit" id="checkout-submit-btn" class="btn btn-gold btn-full">Confirmar pedido y continuar</button>
+              </form>
+            </div>
+          </aside>
+        </div>
+
+        <div id="cart-success" class="cart-success cart-success-page hidden">
+          <div class="success-icon">✓</div>
+          <h3>Pedido registrado</h3>
+          <p>Tu folio de seguimiento es <strong id="success-order-code"></strong></p>
+          <p class="muted">Total registrado: <strong id="success-order-total"></strong></p>
+          <p class="muted" id="success-order-hint">Las obras quedaron reservadas. Puedes consultar el estado en <strong>Mis Pedidos</strong>.</p>
+          <a id="cart-success-mp-btn" class="btn btn-gold btn-full hidden" href="#" style="margin-bottom:10px;text-decoration:none">Ir a pagar en Mercado Pago</a>
+          <button class="btn btn-outline btn-full" id="cart-success-orders-btn">Ver Mis Pedidos</button>
+        </div>
       </section>
 
       <!-- VISTA 4: PANEL DE GESTIÓN (ADMIN & DUEÑO) -->
@@ -599,112 +716,75 @@
     </div>
   </div>
 
-  <!-- Drawer Lateral: Carrito & Checkout -->
-  <aside id="cart-drawer" class="drawer hidden" aria-label="Carrito de compras">
-    <div class="drawer-backdrop" id="cart-backdrop"></div>
-    <div class="drawer-panel">
-      <div class="drawer-header">
-        <div>
-          <p class="eyebrow">ADQUISICIÓN</p>
-          <h3>Tu Selección</h3>
+  <!-- Modal: Crear / Editar Dirección de Envío -->
+  <div id="address-form-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="addr-form-heading">
+    <div class="modal-backdrop" data-close-modal="address-form-modal"></div>
+    <div class="modal-panel">
+      <button class="modal-close" data-close-modal="address-form-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="addr-form-heading">Agregar dirección</h3>
+      <form id="address-form" class="modal-form">
+        <input type="hidden" id="addr-id">
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-label">Alias / Etiqueta</label>
+            <input id="addr-label" type="text" maxlength="40" placeholder="Casa, Oficina, Taller…" required>
+          </div>
+          <div class="field">
+            <label for="addr-phone">Teléfono / WhatsApp</label>
+            <input id="addr-phone" type="tel" placeholder="ej. 229 000 0000" required>
+          </div>
         </div>
-        <button class="modal-close static" id="cart-close-btn" aria-label="Cerrar carrito">&times;</button>
-      </div>
-
-      <div id="cart-body" class="drawer-body">
-        <div id="cart-items" class="cart-items"></div>
-
-        <div id="cart-summary" class="cart-summary hidden">
-          <div class="summary-row"><span>Subtotal</span><span id="cart-subtotal"></span></div>
-          <div class="summary-row"><span>Envío asegurado</span><span id="cart-shipping"></span></div>
-          <div class="summary-row total"><span>Total MXN</span><span id="cart-total"></span></div>
-
-          <form id="checkout-form" class="checkout-form">
-            <h4>Datos de envío y reserva</h4>
-            <p class="demo-note">Modo plantilla: al confirmar se reserva la obra y se genera un folio de pedido real.</p>
-            <div class="field">
-              <label for="co-name">Nombre completo</label>
-              <input id="co-name" type="text" required>
-            </div>
-            <div class="field">
-              <label for="co-phone">Teléfono / WhatsApp</label>
-              <input id="co-phone" type="tel" placeholder="ej. 229 000 0000" required>
-            </div>
-            <div class="field-row">
-              <div class="field">
-                <label for="co-cp">Código Postal (5 dígitos)</label>
-                <input id="co-cp" type="text" inputmode="numeric" maxlength="5" placeholder="ej. 06600" required>
-              </div>
-              <div class="field">
-                <label for="co-district">Colonia</label>
-                <input id="co-district" type="text" list="co-district-list" placeholder="Se llena con tu CP" required>
-                <datalist id="co-district-list"></datalist>
-              </div>
-            </div>
-            <div class="field-row">
-              <div class="field">
-                <label for="co-street">Calle</label>
-                <input id="co-street" type="text" placeholder="Nombre de la calle" required>
-              </div>
-              <div class="field">
-                <label for="co-number">Número ext. / int.</label>
-                <input id="co-number" type="text" placeholder="ej. 222" required>
-              </div>
-            </div>
-            <div class="field-row">
-              <div class="field">
-                <label for="co-city">Ciudad</label>
-                <input id="co-city" type="text" placeholder="Ciudad" required>
-              </div>
-              <div class="field">
-                <label for="co-state">Estado</label>
-                <input id="co-state" type="text" maxlength="4" placeholder="CX" required>
-              </div>
-            </div>
-
-            <div id="shipping-quote-box" class="shipping-quote-box hidden">
-              <div class="shipping-quote-head">
-                <label class="insured-check">
-                  <input id="co-insured" type="checkbox" checked>
-                  <span>Envío asegurado (valor declarado)</span>
-                </label>
-                <button type="button" id="co-quote-btn" class="btn btn-outline btn-sm">Cotizar envío</button>
-              </div>
-              <div id="shipping-rates-list" class="shipping-rates-list"></div>
-              <p id="shipping-quote-msg" class="shipping-quote-msg muted"></p>
-            </div>
-            <div class="field">
-              <label for="co-payment">Método de pago</label>
-              <select id="co-payment">
-                <option value="Mercado Pago (Tarjeta / SPEI / MSI / OXXO)">Mercado Pago (Tarjeta / SPEI / MSI / OXXO)</option>
-                <option value="Acordar por WhatsApp">Acordar por WhatsApp</option>
-              </select>
-              <p id="mp-status-note" class="mp-status-note hidden"></p>
-            </div>
-            <div class="field">
-              <label for="co-notes">Notas adicionales (opcional)</label>
-              <input id="co-notes" type="text" placeholder="Horario preferente, enmarcado, etc.">
-            </div>
-            <p class="checkout-policy-note">
-              Verifica tu dirección y código postal antes de pagar. Si cancelas antes de entregar el paquete a paquetería podemos anular la guía; una vez entregado a paquetería, el costo de envío no es reembolsable.
-            </p>
-            <div id="checkout-error" class="form-error hidden"></div>
-            <button type="submit" id="checkout-submit-btn" class="btn btn-gold btn-full">Confirmar pedido y continuar</button>
-          </form>
+        <div class="field">
+          <label for="addr-recipient">Nombre de quien recibe</label>
+          <input id="addr-recipient" type="text" maxlength="80" placeholder="Nombre completo" required>
         </div>
-
-        <div id="cart-success" class="cart-success hidden">
-          <div class="success-icon">✓</div>
-          <h3>Pedido registrado</h3>
-          <p>Tu folio de seguimiento es <strong id="success-order-code"></strong></p>
-          <p class="muted">Total registrado: <strong id="success-order-total"></strong></p>
-          <p class="muted" id="success-order-hint">Las obras quedaron reservadas. Puedes consultar el estado en <strong>Mis Pedidos</strong>.</p>
-          <a id="cart-success-mp-btn" class="btn btn-gold btn-full hidden" href="#" style="margin-bottom:10px;text-decoration:none">Ir a pagar en Mercado Pago</a>
-          <button class="btn btn-outline btn-full" id="cart-success-orders-btn">Ver Mis Pedidos</button>
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-cp">Código Postal (5 dígitos)</label>
+            <input id="addr-cp" type="text" inputmode="numeric" maxlength="5" placeholder="ej. 06600" required>
+          </div>
+          <div class="field">
+            <label for="addr-district">Colonia</label>
+            <input id="addr-district" type="text" list="addr-district-list" placeholder="Se llena con tu CP" required>
+            <datalist id="addr-district-list"></datalist>
+          </div>
         </div>
-      </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-street">Calle</label>
+            <input id="addr-street" type="text" maxlength="100" placeholder="Nombre de la calle" required>
+          </div>
+          <div class="field">
+            <label for="addr-number">Número ext. / int.</label>
+            <input id="addr-number" type="text" maxlength="20" placeholder="ej. 222" required>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-city">Ciudad / Municipio</label>
+            <input id="addr-city" type="text" maxlength="80" placeholder="Ciudad" required>
+          </div>
+          <div class="field">
+            <label for="addr-state">Estado (2 letras, ej. VE, CX, NL)</label>
+            <input id="addr-state" type="text" maxlength="4" placeholder="CX" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="addr-references">Referencias (opcional)</label>
+          <input id="addr-references" type="text" maxlength="200" placeholder="Entre calles, color de fachada, portón, etc.">
+        </div>
+        <label class="toggle-row">
+          <input id="addr-default" type="checkbox">
+          <span>Usar como mi dirección principal</span>
+        </label>
+        <div id="addr-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="address-form-modal">Cancelar</button>
+          <button type="submit" class="btn btn-gold">Guardar dirección</button>
+        </div>
+      </form>
     </div>
-  </aside>
+  </div>
 
   <!-- Modal: Crear / Editar Obra -->
   <div id="artwork-form-modal" class="modal hidden" role="dialog" aria-modal="true">
@@ -841,6 +921,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=8"></script>
+  <script src="/static/js/app.js?v=9"></script>
 </body>
 </html>

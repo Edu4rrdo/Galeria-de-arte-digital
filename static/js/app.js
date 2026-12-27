@@ -47,6 +47,9 @@
     manageUsers: [],
     manageOrders: [],
     manageCategories: [],
+    addresses: [],
+    selectedAddressId: null,
+    selectingAddressForCart: false,
     editingUserId: null,
   };
 
@@ -417,6 +420,8 @@
         addToCart(action.artworkId);
       } else if (action.type === "openCart") {
         openCart();
+      } else if (action.type === "view" && action.viewName) {
+        switchView(action.viewName);
       }
     }
     if (welcomeMessage) toast(welcomeMessage, "success");
@@ -478,6 +483,7 @@
     const loginOpenBtn = document.getElementById("login-open-btn");
     const manageBtn = document.getElementById("nav-manage-btn");
     const ordersBtn = document.getElementById("nav-orders-btn");
+    const addressesBtn = document.getElementById("nav-addresses-btn");
     const usersTab = document.getElementById("manage-users-tab");
 
     if (state.user) {
@@ -487,6 +493,7 @@
       logoutBtn.classList.remove("hidden");
       loginOpenBtn.classList.add("hidden");
       ordersBtn.classList.remove("hidden");
+      if (addressesBtn) addressesBtn.classList.remove("hidden");
       manageBtn.classList.toggle("hidden", !isManager());
       usersTab.classList.toggle("hidden", !isAdmin());
     } else {
@@ -494,6 +501,7 @@
       logoutBtn.classList.add("hidden");
       loginOpenBtn.classList.remove("hidden");
       ordersBtn.classList.add("hidden");
+      if (addressesBtn) addressesBtn.classList.add("hidden");
       manageBtn.classList.add("hidden");
       usersTab.classList.add("hidden");
     }
@@ -516,9 +524,13 @@
   // ---- Navigation ----
   function switchView(viewName) {
     if (viewName === "manage" && !isManager()) viewName = "gallery";
-    if (viewName === "orders" && !state.user) {
-      showAuthGate();
+    if (["orders", "addresses", "cart"].includes(viewName) && !state.user) {
+      state.postAuthAction = viewName === "cart" ? { type: "openCart" } : { type: "view", viewName };
+      showAuthGate("login");
       return;
+    }
+    if (viewName !== "addresses") {
+      state.selectingAddressForCart = false;
     }
     state.activeView = viewName;
     document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
@@ -526,10 +538,32 @@
     document.querySelectorAll(".topbar-nav .nav-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.nav === viewName);
     });
+    const cartOpenBtn = document.getElementById("cart-open-btn");
+    if (cartOpenBtn) cartOpenBtn.classList.toggle("active", viewName === "cart");
 
     if (viewName === "gallery") renderVirtualRoom();
     if (viewName === "catalog") renderCatalog();
     if (viewName === "orders") loadMyOrders();
+    if (viewName === "addresses") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      const banner = document.getElementById("addresses-cart-banner");
+      if (banner) banner.classList.toggle("hidden", !state.selectingAddressForCart);
+      loadAddresses().then(renderAddressesView).catch(() => {});
+    }
+    if (viewName === "cart") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      document.getElementById("cart-success").classList.add("hidden");
+      document.getElementById("cart-success-mp-btn").classList.add("hidden");
+      document.getElementById("checkout-error").classList.add("hidden");
+      updatePaymentMethodNote();
+      renderCart();
+      loadAddresses().then(() => {
+        renderCart();
+        if (state.config.envia_enabled && state.cart.length && getSelectedAddress()) {
+          quoteCheckoutShipping();
+        }
+      }).catch(() => {});
+    }
     if (viewName === "manage") loadManageView();
   }
 
@@ -933,6 +967,167 @@
     }
   }
 
+  // ---- Saved Addresses ----
+  function getSelectedAddress() {
+    if (!state.addresses.length) return null;
+    if (state.selectedAddressId) {
+      const found = state.addresses.find((a) => a.id === state.selectedAddressId);
+      if (found) return found;
+    }
+    return state.addresses.find((a) => a.is_default) || state.addresses[0] || null;
+  }
+
+  async function loadAddresses() {
+    if (!state.user) {
+      state.addresses = [];
+      state.selectedAddressId = null;
+      return;
+    }
+    try {
+      const res = await api("/api/addresses");
+      state.addresses = res.addresses || [];
+      if (state.selectedAddressId && !state.addresses.some((a) => a.id === state.selectedAddressId)) {
+        state.selectedAddressId = null;
+      }
+      if (!state.selectedAddressId && state.addresses.length) {
+        const def = state.addresses.find((a) => a.is_default) || state.addresses[0];
+        state.selectedAddressId = def.id;
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderAddressesView() {
+    const banner = document.getElementById("addresses-cart-banner");
+    if (banner) banner.classList.toggle("hidden", !state.selectingAddressForCart);
+
+    const wrap = document.getElementById("addresses-list");
+    if (!wrap) return;
+    if (!state.addresses.length) {
+      wrap.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1">
+        <p style="margin:0 0 12px">Aún no tienes direcciones guardadas.</p>
+        <button type="button" class="btn btn-gold btn-sm" data-open-new-addr="1">+ Agregar tu primera dirección</button>
+      </div>`;
+      return;
+    }
+
+    const active = getSelectedAddress();
+    wrap.innerHTML = state.addresses
+      .map((a) => {
+        const isSelected = active && active.id === a.id;
+        return `
+        <article class="address-card ${isSelected ? "is-selected" : ""}">
+          <div class="address-card-body">
+            <div class="address-badges">
+              <span class="address-label-badge">${esc(a.label)}</span>
+              ${a.is_default ? `<span class="address-default-badge">Principal</span>` : ""}
+              ${state.selectingAddressForCart && isSelected ? `<span class="status-badge disponible">Seleccionada</span>` : ""}
+            </div>
+            <strong>${esc(a.recipient_name)}</strong>
+            <div class="muted" style="font-size:12px">${esc(a.phone)}</div>
+            <p>${esc(a.formatted_address)}</p>
+            ${a.references_note ? `<p class="muted" style="font-size:12px">Ref: ${esc(a.references_note)}</p>` : ""}
+          </div>
+          <div class="address-actions">
+            ${
+              state.selectingAddressForCart
+                ? `<button type="button" class="btn btn-gold btn-sm" data-use-addr="${a.id}">${isSelected ? "Usar esta dirección" : "Elegir para envío"}</button>`
+                : (!a.is_default ? `<button type="button" class="btn btn-outline btn-sm" data-default-addr="${a.id}">Hacer principal</button>` : "")
+            }
+            <button type="button" class="btn btn-outline btn-sm" data-edit-addr="${a.id}">Editar</button>
+            <button type="button" class="btn btn-danger btn-sm" data-del-addr="${a.id}">Eliminar</button>
+          </div>
+        </article>`;
+      })
+      .join("");
+  }
+
+  function openAddressForm(addr = null) {
+    document.getElementById("addr-error").classList.add("hidden");
+    document.getElementById("address-form").reset();
+    document.getElementById("addr-district-list").innerHTML = "";
+    document.getElementById("addr-id").value = addr ? addr.id : "";
+    document.getElementById("addr-form-heading").textContent = addr ? "Editar dirección" : "Agregar dirección";
+    document.getElementById("addr-label").value = addr ? addr.label : "Casa";
+    document.getElementById("addr-recipient").value = addr ? addr.recipient_name : (state.user?.full_name || "");
+    document.getElementById("addr-phone").value = addr ? addr.phone : "";
+    document.getElementById("addr-cp").value = addr ? addr.postal_code : "";
+    document.getElementById("addr-district").value = addr ? addr.district : "";
+    document.getElementById("addr-street").value = addr ? addr.street : "";
+    document.getElementById("addr-number").value = addr ? addr.number : "";
+    document.getElementById("addr-city").value = addr ? addr.city : "";
+    document.getElementById("addr-state").value = addr ? addr.state : "";
+    document.getElementById("addr-references").value = addr ? (addr.references_note || "") : "";
+    document.getElementById("addr-default").checked = addr ? Boolean(addr.is_default) : (state.addresses.length === 0);
+    openModal("address-form-modal");
+  }
+
+  async function lookupAddressZip(cp) {
+    const clean = String(cp || "").replace(/\D/g, "");
+    if (clean.length !== 5) return;
+    try {
+      const info = await api(`/api/shipping/zipcode/${clean}`);
+      document.getElementById("addr-city").value = info.city || "";
+      document.getElementById("addr-state").value = info.state_code || "";
+      const dl = document.getElementById("addr-district-list");
+      dl.innerHTML = (info.suburbs || []).map((s) => `<option value="${esc(s)}"></option>`).join("");
+      const distInput = document.getElementById("addr-district");
+      if (!distInput.value && info.suburbs && info.suburbs.length) {
+        distInput.value = info.suburbs[0];
+      }
+    } catch {
+      // ignore lookup error; user can type city/state manually
+    }
+  }
+
+  async function saveAddressForm(e) {
+    e.preventDefault();
+    const errEl = document.getElementById("addr-error");
+    errEl.classList.add("hidden");
+
+    const id = document.getElementById("addr-id").value;
+    const payload = {
+      label: document.getElementById("addr-label").value.trim() || "Casa",
+      recipient_name: document.getElementById("addr-recipient").value.trim(),
+      phone: document.getElementById("addr-phone").value.trim(),
+      postal_code: document.getElementById("addr-cp").value.replace(/\D/g, "").slice(0, 5),
+      district: document.getElementById("addr-district").value.trim(),
+      street: document.getElementById("addr-street").value.trim(),
+      number: document.getElementById("addr-number").value.trim(),
+      city: document.getElementById("addr-city").value.trim(),
+      state: document.getElementById("addr-state").value.trim().toUpperCase(),
+      references_note: document.getElementById("addr-references").value.trim(),
+      is_default: document.getElementById("addr-default").checked,
+    };
+
+    try {
+      const res = id
+        ? await api(`/api/addresses/${id}`, { method: "PUT", json: payload })
+        : await api("/api/addresses", { method: "POST", json: payload });
+      state.addresses = res.addresses || [];
+      const saved = res.address;
+      if (saved && (state.selectingAddressForCart || !state.selectedAddressId || state.selectedAddressId === saved.id)) {
+        state.selectedAddressId = saved.id;
+        state.lastQuotedKey = "";
+        state.shippingRates = [];
+        state.selectedRate = null;
+      }
+      closeModal("address-form-modal");
+      toast(id ? "Dirección actualizada." : "Dirección guardada.", "success");
+
+      if (state.selectingAddressForCart) {
+        state.selectingAddressForCart = false;
+        switchView("cart");
+      } else {
+        renderAddressesView();
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  }
+
   // ---- Cart & Checkout ----
   function addToCart(artworkId) {
     const art = state.artworks.find((a) => a.id === artworkId);
@@ -951,6 +1146,9 @@
       return;
     }
     state.cart.push(artworkId);
+    state.lastQuotedKey = "";
+    state.shippingRates = [];
+    state.selectedRate = null;
     saveCart();
     toast(`“${art.title}” agregada al carrito.`, "success");
     renderVirtualRoom();
@@ -960,11 +1158,17 @@
 
   function removeFromCart(artworkId) {
     state.cart = state.cart.filter((id) => id !== artworkId);
+    state.lastQuotedKey = "";
+    state.shippingRates = [];
+    state.selectedRate = null;
     saveCart();
     renderCart();
     renderVirtualRoom();
     renderCatalog();
     syncOpenDetailModalButtons();
+    if (state.cart.length && state.config.envia_enabled && getSelectedAddress()) {
+      quoteCheckoutShipping();
+    }
   }
 
   function openCart() {
@@ -974,41 +1178,41 @@
       toast("Inicia sesión para ver tu carrito y comprar.", "info");
       return;
     }
-    document.getElementById("cart-success").classList.add("hidden");
-    document.getElementById("cart-success-mp-btn").classList.add("hidden");
-    document.getElementById("checkout-error").classList.add("hidden");
-    const nameInput = document.getElementById("co-name");
-    if (!nameInput.value) nameInput.value = state.user.full_name;
-    updatePaymentMethodNote();
-    renderCart();
-    document.getElementById("cart-drawer").classList.remove("hidden");
-  }
-
-  function closeCart() {
-    document.getElementById("cart-drawer").classList.add("hidden");
+    switchView("cart");
   }
 
   function renderCart() {
+    const emptyEl = document.getElementById("cart-empty");
+    const layoutEl = document.getElementById("cart-layout");
+    const successEl = document.getElementById("cart-success");
     const itemsEl = document.getElementById("cart-items");
-    const summaryEl = document.getElementById("cart-summary");
     const selected = state.cart
       .map((id) => state.artworks.find((a) => a.id === id))
       .filter(Boolean);
 
-    if (!selected.length) {
-      itemsEl.innerHTML = `<div class="empty-state">Tu carrito está vacío.<br>Explora el recorrido virtual o el catálogo para seleccionar obras.</div>`;
-      summaryEl.classList.add("hidden");
+    if (!successEl.classList.contains("hidden")) {
+      emptyEl.classList.add("hidden");
+      layoutEl.classList.add("hidden");
       return;
     }
+
+    if (!selected.length) {
+      emptyEl.classList.remove("hidden");
+      layoutEl.classList.add("hidden");
+      return;
+    }
+
+    emptyEl.classList.add("hidden");
+    layoutEl.classList.remove("hidden");
 
     itemsEl.innerHTML = selected
       .map(
         (art) => `
         <div class="cart-item">
-          <img src="${art.thumb_url}" alt="${esc(art.title)}" loading="lazy" decoding="async" width="72" height="58">
+          <img src="${art.thumb_url}" alt="${esc(art.title)}" loading="lazy" decoding="async" width="96" height="78">
           <div>
             <h4>${esc(art.title)}</h4>
-            <p>${esc(art.dimensions)}</p>
+            <p>${esc(art.dimensions)} · ${esc(art.technique)}</p>
             <div class="cart-item-price">${fmtMXN(art.price_mxn)}</div>
           </div>
           <button class="btn btn-ghost btn-sm" data-remove-cart="${art.id}">Quitar</button>
@@ -1016,10 +1220,31 @@
       )
       .join("");
 
+    // Render saved address summary inside cart
+    const addr = getSelectedAddress();
+    const addrEmptyEl = document.getElementById("cart-address-empty");
+    const addrSelEl = document.getElementById("cart-address-selected");
+    if (addr) {
+      addrEmptyEl.classList.add("hidden");
+      addrSelEl.classList.remove("hidden");
+      document.getElementById("cart-addr-badges").innerHTML =
+        `<span class="address-label-badge">${esc(addr.label)}</span>` +
+        (addr.is_default ? `<span class="address-default-badge">Principal</span>` : "");
+      document.getElementById("cart-addr-recipient").textContent = addr.recipient_name;
+      document.getElementById("cart-addr-phone").textContent = addr.phone;
+      document.getElementById("cart-addr-text").textContent = addr.formatted_address;
+      const refsEl = document.getElementById("cart-addr-refs");
+      refsEl.textContent = addr.references_note ? `Ref: ${addr.references_note}` : "";
+      refsEl.classList.toggle("hidden", !addr.references_note);
+    } else {
+      addrEmptyEl.classList.remove("hidden");
+      addrSelEl.classList.add("hidden");
+    }
+
     const subtotal = selected.reduce((sum, a) => sum + Number(a.price_mxn), 0);
     const quoteBox = document.getElementById("shipping-quote-box");
     if (quoteBox) {
-      quoteBox.classList.toggle("hidden", !state.config.envia_enabled);
+      quoteBox.classList.toggle("hidden", !state.config.envia_enabled || !addr);
       const insCheck = document.getElementById("co-insured");
       if (insCheck && !quoteBox.dataset.inited) {
         insCheck.checked = Boolean(state.config.shipping_insured_default !== false);
@@ -1027,19 +1252,21 @@
       }
     }
     document.getElementById("cart-subtotal").textContent = fmtMXN(subtotal);
-    if (state.selectedRate) {
+    if (state.selectedRate && addr) {
       const activeShipping = Number(state.selectedRate.total_price);
       document.getElementById("cart-shipping").textContent =
         `${fmtMXN(activeShipping)} (${state.selectedRate.carrier_name})`;
       document.getElementById("cart-total").textContent = fmtMXN(subtotal + activeShipping);
+    } else if (!addr) {
+      document.getElementById("cart-shipping").textContent = "Por cotizar (agrega una dirección)";
+      document.getElementById("cart-total").textContent = `${fmtMXN(subtotal)} (+ envío)`;
     } else if (state.config.envia_enabled) {
-      document.getElementById("cart-shipping").textContent = "Por cotizar (ingresa tu CP)";
+      document.getElementById("cart-shipping").textContent = "Cotizando envío…";
       document.getElementById("cart-total").textContent = `${fmtMXN(subtotal)} (+ envío)`;
     } else {
       document.getElementById("cart-shipping").textContent = "Por acordar";
       document.getElementById("cart-total").textContent = fmtMXN(subtotal);
     }
-    summaryEl.classList.remove("hidden");
   }
 
   function renderShippingRates() {
@@ -1080,34 +1307,14 @@
     msgEl.textContent = "Tarifas reales cotizadas en Envia.com según medidas y valor de tus obras.";
   }
 
-  async function lookupCheckoutZip(cp) {
-    const clean = String(cp || "").replace(/\D/g, "");
-    if (clean.length !== 5) return;
-    try {
-      const info = await api(`/api/shipping/zipcode/${clean}`);
-      document.getElementById("co-city").value = info.city || "";
-      document.getElementById("co-state").value = info.state_code || "";
-      const dl = document.getElementById("co-district-list");
-      dl.innerHTML = (info.suburbs || []).map((s) => `<option value="${esc(s)}"></option>`).join("");
-      const distInput = document.getElementById("co-district");
-      if (!distInput.value && info.suburbs && info.suburbs.length) {
-        distInput.value = info.suburbs[0];
-      }
-      if (state.config.envia_enabled) {
-        await quoteCheckoutShipping();
-      }
-    } catch (err) {
-      document.getElementById("shipping-quote-msg").textContent = err.message;
-    }
-  }
-
   async function quoteCheckoutShipping() {
     if (!state.config.envia_enabled || !state.cart.length) return;
-    const cp = document.getElementById("co-cp").value.replace(/\D/g, "");
+    const addr = getSelectedAddress();
+    const cp = addr ? String(addr.postal_code || "").replace(/\D/g, "") : "";
     const msgEl = document.getElementById("shipping-quote-msg");
     const listEl = document.getElementById("shipping-rates-list");
     if (cp.length !== 5) {
-      msgEl.textContent = "Escribe tu código postal de 5 dígitos para cotizar el envío exacto.";
+      if (msgEl) msgEl.textContent = "Agrega o selecciona una dirección con código postal de 5 dígitos para cotizar.";
       return;
     }
     const insured = document.getElementById("co-insured").checked;
@@ -1131,16 +1338,8 @@
       state.shippingRates = res.quotes || [];
       state.selectedRate = state.shippingRates[0] || null;
       state.lastQuotedKey = key;
-      if (res.destination) {
-        if (!document.getElementById("co-city").value) {
-          document.getElementById("co-city").value = res.destination.city || "";
-        }
-        if (!document.getElementById("co-state").value) {
-          document.getElementById("co-state").value = res.destination.state_code || "";
-        }
-      }
       if (!state.shippingRates.length) {
-        msgEl.textContent = "No encontramos tarifa automática para ese CP/tamaño. Prueba otro CP o acuerda el envío por WhatsApp.";
+        msgEl.textContent = "No encontramos tarifa automática para ese CP/tamaño. Prueba otra dirección o acuerda el envío por WhatsApp.";
       }
       renderShippingRates();
       renderCart();
@@ -1159,48 +1358,39 @@
 
     if (!state.user) {
       state.postAuthAction = { type: "openCart" };
-      closeCart();
       showAuthGate("login");
       toast("Inicia sesión o crea tu cuenta verificada para comprar.", "info");
       return;
     }
 
+    const addr = getSelectedAddress();
+    if (!addr) {
+      errEl.textContent = "Agrega o selecciona una dirección de envío antes de confirmar tu pedido.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
     const paymentMethod = document.getElementById("co-payment").value;
     if (paymentMethod === MP_METHOD && state.config.envia_enabled && !state.selectedRate) {
-      errEl.textContent = "Ingresa tu código postal y selecciona una opción de envío cotizada antes de pagar con Mercado Pago.";
+      errEl.textContent = "Espera a que se cotice el envío o selecciona una paquetería antes de pagar con Mercado Pago.";
       errEl.classList.remove("hidden");
       return;
     }
 
     try {
-      const destCp = document.getElementById("co-cp").value.replace(/\D/g, "");
-      const destDistrict = document.getElementById("co-district").value.trim();
-      const destStreet = document.getElementById("co-street").value.trim();
-      const destNumber = document.getElementById("co-number").value.trim();
-      const destCity = document.getElementById("co-city").value.trim();
-      const destState = document.getElementById("co-state").value.trim().toUpperCase();
       const shippingInsured = document.getElementById("co-insured")
         ? document.getElementById("co-insured").checked
         : true;
-      const composedAddress = `${destStreet} ${destNumber}, Col. ${destDistrict}, ${destCity}, ${destState}, CP ${destCp}`;
 
       const res = await api("/api/orders", {
         method: "POST",
         json: {
           artwork_ids: state.cart,
-          customer_name: document.getElementById("co-name").value.trim(),
-          customer_phone: document.getElementById("co-phone").value.trim(),
-          shipping_address: composedAddress,
-          dest_postal_code: destCp,
-          dest_district: destDistrict,
-          dest_street: destStreet,
-          dest_number: destNumber,
-          dest_city: destCity,
-          dest_state: destState,
+          address_id: addr.id,
           shipping_carrier: state.selectedRate ? state.selectedRate.carrier : "",
           shipping_service: state.selectedRate ? state.selectedRate.service : "",
           shipping_insured: shippingInsured,
-          payment_method: document.getElementById("co-payment").value,
+          payment_method: paymentMethod,
           notes: document.getElementById("co-notes").value.trim(),
         },
       });
@@ -1211,8 +1401,8 @@
       saveCart();
       await loadArtworks();
 
-      document.getElementById("cart-items").innerHTML = "";
-      document.getElementById("cart-summary").classList.add("hidden");
+      document.getElementById("cart-layout").classList.add("hidden");
+      document.getElementById("cart-empty").classList.add("hidden");
       document.getElementById("success-order-code").textContent = res.order.order_code;
       document.getElementById("success-order-total").textContent = fmtMXN(res.order.total_mxn);
 
@@ -1892,6 +2082,12 @@
     document.getElementById("logout-btn").addEventListener("click", async () => {
       await api("/api/auth/logout", { method: "POST" }).catch(() => {});
       state.user = null;
+      state.addresses = [];
+      state.selectedAddressId = null;
+      state.selectingAddressForCart = false;
+      state.shippingRates = [];
+      state.selectedRate = null;
+      state.lastQuotedKey = "";
       syncAuthUI();
       if (state.config.require_login) {
         state.artworks = [];
@@ -1959,6 +2155,59 @@
       const delArt = e.target.closest("[data-del-art]");
       if (delArt) {
         deleteArtwork(Number(delArt.dataset.delArt));
+        return;
+      }
+      const openNewAddr = e.target.closest("[data-open-new-addr]");
+      if (openNewAddr) {
+        openAddressForm(null);
+        return;
+      }
+      const useAddr = e.target.closest("[data-use-addr]");
+      if (useAddr) {
+        state.selectedAddressId = Number(useAddr.dataset.useAddr);
+        state.lastQuotedKey = "";
+        state.shippingRates = [];
+        state.selectedRate = null;
+        state.selectingAddressForCart = false;
+        switchView("cart");
+        return;
+      }
+      const defAddr = e.target.closest("[data-default-addr]");
+      if (defAddr) {
+        api(`/api/addresses/${defAddr.dataset.defaultAddr}/default`, { method: "POST" })
+          .then((res) => {
+            state.addresses = res.addresses || [];
+            state.selectedAddressId = Number(defAddr.dataset.defaultAddr);
+            renderAddressesView();
+            toast("Dirección principal actualizada.", "success");
+          })
+          .catch((err) => toast(err.message, "error"));
+        return;
+      }
+      const editAddr = e.target.closest("[data-edit-addr]");
+      if (editAddr) {
+        const a = state.addresses.find((x) => x.id === Number(editAddr.dataset.editAddr));
+        if (a) openAddressForm(a);
+        return;
+      }
+      const delAddr = e.target.closest("[data-del-addr]");
+      if (delAddr) {
+        const aid = Number(delAddr.dataset.delAddr);
+        if (!confirm("¿Seguro que deseas eliminar esta dirección?")) return;
+        api(`/api/addresses/${aid}`, { method: "DELETE" })
+          .then((res) => {
+            state.addresses = res.addresses || [];
+            if (state.selectedAddressId === aid) {
+              const def = state.addresses.find((x) => x.is_default) || state.addresses[0] || null;
+              state.selectedAddressId = def ? def.id : null;
+              state.lastQuotedKey = "";
+              state.shippingRates = [];
+              state.selectedRate = null;
+            }
+            renderAddressesView();
+            toast("Dirección eliminada.", "success");
+          })
+          .catch((err) => toast(err.message, "error"));
         return;
       }
       const editUser = e.target.closest("[data-edit-user]");
@@ -2093,7 +2342,7 @@
       const anyOtherModalOpen =
         !document.getElementById("artwork-form-modal").classList.contains("hidden") ||
         !document.getElementById("user-form-modal").classList.contains("hidden") ||
-        !document.getElementById("cart-drawer").classList.contains("hidden");
+        !document.getElementById("address-form-modal").classList.contains("hidden");
       if (e.key === "Escape") {
         if (lbOpen) {
           closeFullscreenZoom();
@@ -2108,7 +2357,7 @@
         closeModal("artwork-modal");
         closeModal("artwork-form-modal");
         closeModal("user-form-modal");
-        closeCart();
+        closeModal("address-form-modal");
         return;
       }
       if (lbOpen) return;
@@ -2187,16 +2436,29 @@
     document.getElementById("zoom-lb-out").addEventListener("click", () => setLbZoom(state.lbZoom - 0.6));
     document.getElementById("zoom-lb-reset").addEventListener("click", () => setLbZoom(1));
 
-    // Cart drawer
+    // Full-page Cart & Saved Addresses
     document.getElementById("cart-open-btn").addEventListener("click", openCart);
-    document.getElementById("cart-close-btn").addEventListener("click", closeCart);
-    document.getElementById("cart-backdrop").addEventListener("click", closeCart);
+    document.getElementById("cart-add-address-btn").addEventListener("click", () => {
+      state.selectingAddressForCart = true;
+      switchView("addresses");
+      openAddressForm(null);
+    });
+    document.getElementById("cart-change-address-btn").addEventListener("click", () => {
+      state.selectingAddressForCart = true;
+      switchView("addresses");
+    });
+    document.getElementById("addresses-back-cart-btn").addEventListener("click", () => {
+      state.selectingAddressForCart = false;
+      switchView("cart");
+    });
+    document.getElementById("new-address-btn").addEventListener("click", () => openAddressForm(null));
+    document.getElementById("address-form").addEventListener("submit", saveAddressForm);
+    document.getElementById("addr-cp").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 5);
+      if (e.target.value.length === 5) lookupAddressZip(e.target.value);
+    });
     document.getElementById("checkout-form").addEventListener("submit", submitCheckout);
     document.getElementById("co-payment").addEventListener("change", updatePaymentMethodNote);
-    document.getElementById("co-cp").addEventListener("input", (e) => {
-      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 5);
-      if (e.target.value.length === 5) lookupCheckoutZip(e.target.value);
-    });
     document.getElementById("co-quote-btn").addEventListener("click", () => {
       state.lastQuotedKey = "";
       quoteCheckoutShipping();
@@ -2229,7 +2491,6 @@
       }
     });
     document.getElementById("cart-success-orders-btn").addEventListener("click", () => {
-      closeCart();
       switchView("orders");
     });
 

@@ -418,6 +418,27 @@ def init_db() -> None:
                 display_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS user_addresses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                label TEXT NOT NULL DEFAULT 'Casa',
+                recipient_name TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                postal_code TEXT NOT NULL,
+                district TEXT NOT NULL,
+                street TEXT NOT NULL,
+                number TEXT NOT NULL,
+                city TEXT NOT NULL,
+                state TEXT NOT NULL,
+                references_note TEXT NOT NULL DEFAULT '',
+                is_default INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_addresses_user
+                ON user_addresses (user_id, is_default DESC, id DESC);
             """
         )
 
