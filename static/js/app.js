@@ -295,7 +295,7 @@
     const footerArtist = document.getElementById("footer-artist");
     if (footerBrand) footerBrand.textContent = state.config.gallery_name || "Galán Galería Digital";
     if (footerArtist) {
-      footerArtist.textContent = `Obras originales de ${state.config.artist?.name || "Humberto Batista Galán"}`;
+      footerArtist.textContent = `Colección curada por ${state.config.artist?.name || "Humberto Batista Galán"}`;
     }
   }
 
