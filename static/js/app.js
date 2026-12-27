@@ -41,6 +41,8 @@
     forgotTimer: null,
     forgotCountdown: 0,
     pendingEmailChange: "",
+    pendingRecoveryCodes: [],
+    pendingTotpUser: null,
     postAuthAction: null,
     modalZoom: 1,
     lbZoom: 1,
@@ -492,13 +494,60 @@
     if (welcomeMessage) toast(welcomeMessage, "success");
   }
 
+  function hideAuthPanels() {
+    [
+      "login-form",
+      "register-form",
+      "verify-form",
+      "forgot-request-form",
+      "forgot-confirm-form",
+      "totp-verify-form",
+      "totp-setup-form",
+      "totp-recovery-panel",
+    ].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add("hidden");
+    });
+  }
+
   function setAuthTab(mode) {
     document.querySelectorAll(".auth-tab").forEach((t) => t.classList.toggle("active", t.dataset.authTab === mode));
+    hideAuthPanels();
     document.getElementById("login-form").classList.toggle("hidden", mode !== "login");
     document.getElementById("register-form").classList.toggle("hidden", mode !== "register");
-    document.getElementById("verify-form").classList.add("hidden");
-    document.getElementById("forgot-request-form").classList.add("hidden");
-    document.getElementById("forgot-confirm-form").classList.add("hidden");
+  }
+
+  function showTotpVerifyStep(accountLabel) {
+    document.querySelectorAll(".auth-tab").forEach((t) => t.classList.remove("active"));
+    hideAuthPanels();
+    document.getElementById("totp-verify-label").textContent = accountLabel || "";
+    document.getElementById("totp-verify-code").value = "";
+    document.getElementById("totp-verify-error").classList.add("hidden");
+    document.getElementById("totp-verify-form").classList.remove("hidden");
+    document.getElementById("totp-verify-code").focus();
+  }
+
+  function showTotpSetupStep(qrDataUri, manualSecret, accountLabel) {
+    document.querySelectorAll(".auth-tab").forEach((t) => t.classList.remove("active"));
+    hideAuthPanels();
+    document.getElementById("totp-setup-label").textContent = accountLabel || "";
+    document.getElementById("totp-setup-qr").src = qrDataUri || "";
+    document.getElementById("totp-setup-secret").textContent = manualSecret || "";
+    document.getElementById("totp-setup-code").value = "";
+    document.getElementById("totp-setup-error").classList.add("hidden");
+    document.getElementById("totp-setup-form").classList.remove("hidden");
+    document.getElementById("totp-setup-code").focus();
+  }
+
+  function showRecoveryCodesPanel(codes) {
+    document.querySelectorAll(".auth-tab").forEach((t) => t.classList.remove("active"));
+    hideAuthPanels();
+    state.pendingRecoveryCodes = Array.isArray(codes) ? codes : [];
+    const grid = document.getElementById("totp-recovery-grid");
+    grid.innerHTML = state.pendingRecoveryCodes
+      .map((c) => `<div class="recovery-code-item">${esc(c)}</div>`)
+      .join("");
+    document.getElementById("totp-recovery-panel").classList.remove("hidden");
   }
 
   function showForgotRequest() {
@@ -1111,6 +1160,41 @@
     document.getElementById("account-email-verify-form").classList.toggle("hidden", !showVerify);
     if (showVerify) {
       document.getElementById("acc-email-verify-display").textContent = state.pendingEmailChange;
+    }
+    loadAccount2faStatus();
+  }
+
+  async function loadAccount2faStatus() {
+    if (!state.user) return;
+    try {
+      const info = await api("/api/account/2fa");
+      const badge = document.getElementById("acc-2fa-badge");
+      const desc = document.getElementById("acc-2fa-desc");
+      const enBox = document.getElementById("acc-2fa-enabled-box");
+      const disBox = document.getElementById("acc-2fa-disabled-box");
+      const disWrap = document.getElementById("acc-2fa-disable-wrap");
+      const setupForm = document.getElementById("acc-2fa-setup-form");
+      if (setupForm) setupForm.classList.add("hidden");
+
+      if (info.totp_enabled) {
+        badge.className = "status-badge disponible";
+        badge.textContent = info.totp_required ? "Activo · Obligatorio" : "Activo";
+        desc.textContent = info.totp_required
+          ? "Tu cuenta de administración/dueño está protegida con Authenticator obligatorio."
+          : "Tu cuenta está protegida con verificación en 2 pasos (Authenticator).";
+        enBox.classList.remove("hidden");
+        disBox.classList.add("hidden");
+        disWrap.classList.toggle("hidden", Boolean(info.totp_required));
+        document.getElementById("acc-2fa-remaining").textContent = String(info.recovery_codes_remaining || 0);
+      } else {
+        badge.className = "status-badge reservada";
+        badge.textContent = "Desactivado";
+        desc.textContent = "Protege tu cuenta con Google Authenticator, Microsoft Authenticator o Authy.";
+        enBox.classList.add("hidden");
+        disBox.classList.remove("hidden");
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -2142,8 +2226,197 @@
             password: document.getElementById("login-password").value,
           },
         });
+        if (res.totp_required) {
+          showTotpVerifyStep(res.account_label);
+          return;
+        }
+        if (res.totp_setup_required) {
+          showTotpSetupStep(res.qr_data_uri, res.manual_secret, res.account_label);
+          return;
+        }
         state.user = res.user;
         await completeAuthFlow(`Bienvenido, ${state.user.full_name}.`);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    // 2FA TOTP login verify
+    document.getElementById("totp-verify-back-btn").addEventListener("click", () => setAuthTab("login"));
+    document.getElementById("totp-setup-back-btn").addEventListener("click", () => setAuthTab("login"));
+    document.getElementById("totp-setup-code").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
+    });
+    document.getElementById("acc-2fa-enable-code").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
+    });
+    document.getElementById("totp-copy-secret-btn").addEventListener("click", async () => {
+      const secret = document.getElementById("totp-setup-secret").textContent.trim();
+      if (!secret) return;
+      try {
+        await navigator.clipboard.writeText(secret.replace(/\s+/g, ""));
+        toast("Clave manual copiada.", "success");
+      } catch {
+        toast("Copia la clave manualmente.", "info");
+      }
+    });
+    document.getElementById("totp-copy-recovery-btn").addEventListener("click", async () => {
+      if (!state.pendingRecoveryCodes.length) return;
+      try {
+        await navigator.clipboard.writeText(state.pendingRecoveryCodes.join("\n"));
+        toast("Códigos de respaldo copiados.", "success");
+      } catch {
+        toast("Copia los códigos manualmente.", "info");
+      }
+    });
+    document.getElementById("totp-recovery-done-btn").addEventListener("click", async () => {
+      const u = state.pendingTotpUser;
+      state.pendingTotpUser = null;
+      state.pendingRecoveryCodes = [];
+      if (u) {
+        state.user = u;
+        await completeAuthFlow(`2FA activado. ¡Bienvenido, ${u.full_name}!`);
+      } else {
+        setAuthTab("login");
+      }
+    });
+    document.getElementById("totp-verify-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("totp-verify-error");
+      const btn = document.getElementById("totp-verify-btn");
+      errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Verificando…";
+      try {
+        const res = await api("/api/auth/2fa/verify", {
+          method: "POST",
+          json: { code: document.getElementById("totp-verify-code").value.trim() },
+        });
+        state.user = res.user;
+        const msg = res.used_recovery_code
+          ? `Sesión iniciada con código de respaldo. Bienvenido, ${state.user.full_name}.`
+          : `Bienvenido, ${state.user.full_name}.`;
+        await completeAuthFlow(msg);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Verificar y entrar";
+      }
+    });
+    document.getElementById("totp-setup-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("totp-setup-error");
+      const btn = document.getElementById("totp-setup-btn");
+      errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Activando…";
+      try {
+        const res = await api("/api/auth/2fa/setup-confirm", {
+          method: "POST",
+          json: { code: document.getElementById("totp-setup-code").value.trim() },
+        });
+        state.pendingTotpUser = res.user;
+        toast("2FA activado. Guarda tus códigos de respaldo.", "success");
+        showRecoveryCodesPanel(res.recovery_codes || []);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Activar 2FA y entrar";
+      }
+    });
+
+    // Mi Cuenta 2FA management
+    document.getElementById("acc-2fa-start-btn").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/account/2fa/setup", { method: "POST" });
+        document.getElementById("acc-2fa-qr").src = res.qr_data_uri || "";
+        document.getElementById("acc-2fa-secret").textContent = res.manual_secret || "";
+        document.getElementById("acc-2fa-enable-error").classList.add("hidden");
+        document.getElementById("acc-2fa-setup-form").classList.remove("hidden");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    document.getElementById("acc-2fa-setup-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("acc-2fa-enable-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/account/2fa/enable", {
+          method: "POST",
+          json: {
+            current_password: document.getElementById("acc-2fa-enable-pw").value,
+            code: document.getElementById("acc-2fa-enable-code").value.trim(),
+          },
+        });
+        state.user = res.user;
+        document.getElementById("acc-2fa-setup-form").reset();
+        await loadAccount2faStatus();
+        const codes = res.recovery_codes || [];
+        const grid = document.getElementById("acc-2fa-codes-grid");
+        grid.innerHTML = codes.map((c) => `<div class="recovery-code-item">${esc(c)}</div>`).join("");
+        grid.dataset.raw = codes.join("\n");
+        document.getElementById("acc-2fa-new-codes-box").classList.remove("hidden");
+        toast("2FA activado en tu cuenta.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+    document.getElementById("acc-2fa-regen-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("acc-2fa-regen-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/account/2fa/recovery", {
+          method: "POST",
+          json: { current_password: document.getElementById("acc-2fa-regen-pw").value },
+        });
+        document.getElementById("acc-2fa-regen-form").reset();
+        const codes = res.recovery_codes || [];
+        const grid = document.getElementById("acc-2fa-codes-grid");
+        grid.innerHTML = codes.map((c) => `<div class="recovery-code-item">${esc(c)}</div>`).join("");
+        grid.dataset.raw = codes.join("\n");
+        document.getElementById("acc-2fa-new-codes-box").classList.remove("hidden");
+        document.getElementById("acc-2fa-remaining").textContent = String(codes.length);
+        toast("Nuevos códigos de respaldo generados.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+    document.getElementById("acc-2fa-copy-codes-btn").addEventListener("click", async () => {
+      const raw = document.getElementById("acc-2fa-codes-grid").dataset.raw || "";
+      if (!raw) return;
+      try {
+        await navigator.clipboard.writeText(raw);
+        toast("Códigos copiados.", "success");
+      } catch {
+        toast("Copia los códigos manualmente.", "info");
+      }
+    });
+    document.getElementById("acc-2fa-disable-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("acc-2fa-dis-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/account/2fa/disable", {
+          method: "POST",
+          json: {
+            current_password: document.getElementById("acc-2fa-dis-pw").value,
+            code: document.getElementById("acc-2fa-dis-code").value.trim(),
+          },
+        });
+        state.user = res.user;
+        document.getElementById("acc-2fa-disable-form").reset();
+        document.getElementById("acc-2fa-new-codes-box").classList.add("hidden");
+        await loadAccount2faStatus();
+        toast("2FA desactivado.", "success");
       } catch (err) {
         errEl.textContent = err.message;
         errEl.classList.remove("hidden");

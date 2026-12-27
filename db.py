@@ -261,12 +261,18 @@ def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_users_columns(conn: sqlite3.Connection) -> None:
-    """Agrega de forma idempotente email_verified y session_version a bases existentes."""
+    """Agrega de forma idempotente email_verified, session_version y columnas 2FA a bases existentes."""
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "email_verified" not in existing:
         conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
     if "session_version" not in existing:
         conn.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+    if "totp_secret" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''")
+    if "totp_enabled" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
+    if "totp_last_step" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0")
 
 
 def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
@@ -316,6 +322,9 @@ def init_db() -> None:
                 is_active INTEGER NOT NULL DEFAULT 1,
                 email_verified INTEGER NOT NULL DEFAULT 1,
                 session_version INTEGER NOT NULL DEFAULT 1,
+                totp_secret TEXT NOT NULL DEFAULT '',
+                totp_enabled INTEGER NOT NULL DEFAULT 0,
+                totp_last_step INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
 
@@ -358,6 +367,17 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_email_change_user
                 ON email_change_requests (user_id);
+
+            CREATE TABLE IF NOT EXISTS totp_recovery_codes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                code_hash TEXT NOT NULL,
+                used_at TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_totp_recovery_user
+                ON totp_recovery_codes (user_id);
 
             CREATE TABLE IF NOT EXISTS artworks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -577,6 +577,73 @@ select optgroup {
   color: #ecc57a;
 }
 
+.totp-qr-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 12px auto;
+  padding: 12px;
+  width: fit-content;
+  border-radius: 12px;
+  background: #f4efe6;
+  border: 2px solid var(--gold);
+}
+
+.totp-qr-wrap img {
+  width: 190px;
+  height: 190px;
+  display: block;
+}
+
+.totp-secret-box {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+}
+
+.totp-secret-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.totp-secret-box code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+  word-break: break-all;
+}
+
+.totp-code-input {
+  letter-spacing: 0.2em !important;
+  font-size: 22px !important;
+}
+
+.recovery-codes-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #0d0c0b;
+  border: 1px solid var(--border);
+}
+
+.recovery-code-item {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+}
+
 /* ---- Topbar (Flotante siempre visible) ---- */
 .app-shell {
   padding-top: 68px;

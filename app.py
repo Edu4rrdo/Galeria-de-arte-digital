@@ -49,6 +49,15 @@ from mailer import (
     send_password_reset_email,
     send_verification_email,
 )
+from totp_auth import (
+    build_otpauth_uri,
+    build_qr_data_uri,
+    format_secret_groups,
+    generate_recovery_codes,
+    generate_secret as generate_totp_secret,
+    normalize_recovery_code,
+    verify_totp,
+)
 from scripts.build_thumbs import ensure_variants
 
 Image.MAX_IMAGE_PIXELS = 40_000_000
@@ -259,9 +268,9 @@ def _fmt_utc(dt: datetime) -> str:
 
 
 def _serialize_user(row) -> dict:
-    email_verified = True
-    if "email_verified" in row.keys():
-        email_verified = bool(row["email_verified"])
+    keys = row.keys()
+    email_verified = bool(row["email_verified"]) if "email_verified" in keys else True
+    totp_enabled = bool(row["totp_enabled"]) if "totp_enabled" in keys else False
     return {
         "id": row["id"],
         "username": row["username"],
@@ -271,8 +280,65 @@ def _serialize_user(row) -> dict:
         "role_label": _role_label(row["role"]),
         "is_active": bool(row["is_active"]),
         "email_verified": email_verified,
+        "totp_enabled": totp_enabled,
+        "totp_required": row["role"] in ("admin", "owner"),
         "created_at": row["created_at"],
     }
+
+
+def _hash_recovery_code(user_id: int, raw_code: str) -> str:
+    norm = normalize_recovery_code(raw_code)
+    key = app.config["SECRET_KEY"].encode("utf-8")
+    msg = f"recovery:{int(user_id)}:{norm}".encode("utf-8")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def _issue_recovery_codes(conn, user_id: int) -> list[str]:
+    codes = generate_recovery_codes(8)
+    now = utc_now()
+    conn.execute("DELETE FROM totp_recovery_codes WHERE user_id = ?", (user_id,))
+    for c in codes:
+        conn.execute(
+            "INSERT INTO totp_recovery_codes (user_id, code_hash, used_at, created_at) VALUES (?, ?, '', ?)",
+            (user_id, _hash_recovery_code(user_id, c), now),
+        )
+    return codes
+
+
+def _verify_totp_or_recovery(conn, user_row, raw_code: str) -> tuple[bool, bool]:
+    clean = str(raw_code or "").strip()
+    compact = re.sub(r"\s+", "", clean)
+    if re.match(r"^\d{6}$", compact):
+        matched_step = verify_totp(
+            user_row["totp_secret"],
+            compact,
+            last_step=int(user_row["totp_last_step"] or 0),
+        )
+        if matched_step is not None:
+            conn.execute(
+                "UPDATE users SET totp_last_step = ? WHERE id = ?",
+                (matched_step, user_row["id"]),
+            )
+            conn.commit()
+            return True, False
+        return False, False
+
+    norm = normalize_recovery_code(clean)
+    if len(norm) == 8 and norm.isalnum():
+        provided_hash = _hash_recovery_code(user_row["id"], norm)
+        rows = conn.execute(
+            "SELECT id, code_hash FROM totp_recovery_codes WHERE user_id = ? AND used_at = ''",
+            (user_row["id"],),
+        ).fetchall()
+        for r in rows:
+            if hmac.compare_digest(r["code_hash"], provided_hash):
+                conn.execute(
+                    "UPDATE totp_recovery_codes SET used_at = ? WHERE id = ?",
+                    (utc_now(), r["id"]),
+                )
+                conn.commit()
+                return True, True
+    return False, False
 
 
 def _current_user(conn=None):
@@ -285,7 +351,8 @@ def _current_user(conn=None):
         close_conn = True
     try:
         row = conn.execute(
-            "SELECT id, username, email, full_name, role, is_active, email_verified, session_version, created_at "
+            "SELECT id, username, email, full_name, role, is_active, email_verified, "
+            "session_version, totp_enabled, created_at "
             "FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
@@ -1070,7 +1137,8 @@ def auth_login():
     try:
         row = conn.execute(
             """
-            SELECT id, username, email, full_name, role, password_hash, is_active, session_version, created_at
+            SELECT id, username, email, full_name, role, password_hash, is_active,
+                   email_verified, session_version, totp_secret, totp_enabled, totp_last_step, created_at
               FROM users
              WHERE LOWER(username) = ? OR LOWER(email) = ?
             """,
@@ -1083,9 +1151,154 @@ def auth_login():
             _log_security_event("login_inactive", user_id=row["id"])
             return jsonify({"error": "Tu cuenta se encuentra desactivada."}), 403
 
+        is_2fa_enabled = bool(row["totp_enabled"] and row["totp_secret"])
+        is_2fa_required = row["role"] in ("admin", "owner")
+
+        if is_2fa_enabled or is_2fa_required:
+            session.clear()
+            session.permanent = True
+            csrf_token = secrets.token_hex(32)
+            session["csrf_token"] = csrf_token
+            session["pending_2fa_uid"] = int(row["id"])
+            session["pending_2fa_sv"] = int(row["session_version"] or 1)
+            session["pending_2fa_exp"] = int(time.time()) + 600
+            if is_2fa_enabled:
+                return jsonify({
+                    "authenticated": False,
+                    "totp_required": True,
+                    "account_label": row["email"],
+                    "csrf_token": csrf_token,
+                }), 200
+
+            pending_secret = generate_totp_secret()
+            session["pending_2fa_secret"] = pending_secret
+            gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+            uri = build_otpauth_uri(pending_secret, row["email"], issuer=gallery_name)
+            qr_data_uri = build_qr_data_uri(uri)
+            return jsonify({
+                "authenticated": False,
+                "totp_setup_required": True,
+                "qr_data_uri": qr_data_uri,
+                "manual_secret": format_secret_groups(pending_secret),
+                "account_label": row["email"],
+                "csrf_token": csrf_token,
+            }), 200
+
         csrf_token = _start_user_session(row["id"], row["session_version"])
         _log_security_event("login_success", user_id=row["id"], role=row["role"])
         return jsonify({"authenticated": True, "user": _serialize_user(row), "csrf_token": csrf_token})
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/2fa/verify", methods=["POST"])
+def auth_2fa_verify():
+    limited = _enforce_rate_limit("totp_verify", limit=10, window_seconds=600)
+    if limited:
+        return limited
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"code"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
+    raw_code = str(data.get("code") or "").strip()
+    if not raw_code:
+        return jsonify({"error": "Ingresa tu código de 6 dígitos o un código de recuperación."}), 400
+
+    uid = session.get("pending_2fa_uid")
+    exp = int(session.get("pending_2fa_exp") or 0)
+    sv = int(session.get("pending_2fa_sv") or 0)
+    if not uid or int(time.time()) > exp:
+        session.pop("pending_2fa_uid", None)
+        session.pop("pending_2fa_exp", None)
+        session.pop("pending_2fa_sv", None)
+        session.pop("pending_2fa_secret", None)
+        return jsonify({"error": "Tu sesión de verificación expiró. Inicia sesión nuevamente."}), 401
+
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, email_verified, "
+            "session_version, totp_secret, totp_enabled, totp_last_step, created_at "
+            "FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        if row is None or not row["is_active"] or int(row["session_version"] or 1) != sv or not row["totp_enabled"]:
+            session.clear()
+            return jsonify({"error": "Sesión inválida. Inicia sesión nuevamente."}), 401
+
+        ok, used_recovery = _verify_totp_or_recovery(conn, row, raw_code)
+        if not ok:
+            _log_security_event("totp_failed", user_id=row["id"])
+            return jsonify({"error": "Código inválido o ya utilizado."}), 401
+
+        csrf_token = _start_user_session(row["id"], row["session_version"])
+        _log_security_event("totp_login_success", user_id=row["id"], role=row["role"], recovery=used_recovery)
+        return jsonify({
+            "authenticated": True,
+            "user": _serialize_user(row),
+            "used_recovery_code": used_recovery,
+            "csrf_token": csrf_token,
+        }), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/2fa/setup-confirm", methods=["POST"])
+def auth_2fa_setup_confirm():
+    limited = _enforce_rate_limit("totp_setup", limit=10, window_seconds=600)
+    if limited:
+        return limited
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"code"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
+    code = re.sub(r"\s+", "", str(data.get("code") or ""))
+    if not re.match(r"^\d{6}$", code):
+        return jsonify({"error": "Ingresa el código numérico de 6 dígitos de tu app Authenticator."}), 400
+
+    uid = session.get("pending_2fa_uid")
+    exp = int(session.get("pending_2fa_exp") or 0)
+    sv = int(session.get("pending_2fa_sv") or 0)
+    pending_secret = str(session.get("pending_2fa_secret") or "")
+    if not uid or not pending_secret or int(time.time()) > exp:
+        session.clear()
+        return jsonify({"error": "La configuración 2FA expiró. Inicia sesión nuevamente."}), 401
+
+    matched_step = verify_totp(pending_secret, code, last_step=0)
+    if matched_step is None:
+        return jsonify({"error": "El código no coincide. Verifica la hora de tu celular e inténtalo de nuevo."}), 400
+
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, session_version, totp_enabled "
+            "FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        if row is None or not row["is_active"] or int(row["session_version"] or 1) != sv:
+            session.clear()
+            return jsonify({"error": "Sesión inválida. Inicia sesión nuevamente."}), 401
+
+        conn.execute(
+            "UPDATE users SET totp_secret = ?, totp_enabled = 1, totp_last_step = ? WHERE id = ?",
+            (pending_secret, matched_step, row["id"]),
+        )
+        recovery_codes = _issue_recovery_codes(conn, row["id"])
+        conn.commit()
+
+        updated = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, email_verified, "
+            "session_version, totp_enabled, created_at FROM users WHERE id = ?",
+            (row["id"],),
+        ).fetchone()
+        csrf_token = _start_user_session(updated["id"], updated["session_version"])
+        _log_security_event("totp_enabled", user_id=updated["id"], role=updated["role"])
+        return jsonify({
+            "authenticated": True,
+            "user": _serialize_user(updated),
+            "recovery_codes": recovery_codes,
+            "csrf_token": csrf_token,
+        }), 200
     finally:
         conn.close()
 
@@ -1812,6 +2025,183 @@ def account_change_password():
         session["csrf_token"] = secrets.token_hex(32)
         _log_security_event("password_changed", user_id=user_row["id"])
         return jsonify({"ok": True, "csrf_token": session["csrf_token"]}), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/2fa")
+@require_auth
+def account_2fa_status():
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        remaining = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM totp_recovery_codes WHERE user_id = ? AND used_at = ''",
+            (user["id"],),
+        ).fetchone()["cnt"]
+        return jsonify({
+            "totp_enabled": bool(user["totp_enabled"]),
+            "totp_required": user["role"] in ("admin", "owner"),
+            "recovery_codes_remaining": int(remaining or 0),
+        })
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/2fa/setup", methods=["POST"])
+@require_auth
+def account_2fa_setup():
+    limited = _enforce_rate_limit("acct_2fa_setup", limit=10, window_seconds=900)
+    if limited:
+        return limited
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        if user["totp_enabled"]:
+            return jsonify({"error": "La verificación en 2 pasos ya está activa en tu cuenta."}), 409
+        secret = generate_totp_secret()
+        session["account_2fa_secret"] = secret
+        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+        uri = build_otpauth_uri(secret, user["email"], issuer=gallery_name)
+        return jsonify({
+            "qr_data_uri": build_qr_data_uri(uri),
+            "manual_secret": format_secret_groups(secret),
+            "account_label": user["email"],
+        })
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/2fa/enable", methods=["POST"])
+@require_auth
+def account_2fa_enable():
+    limited = _enforce_rate_limit("acct_2fa_enable", limit=10, window_seconds=900)
+    if limited:
+        return limited
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"code", "current_password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
+    code = re.sub(r"\s+", "", str(data.get("code") or ""))
+    current_password = str(data.get("current_password") or "")
+    secret = str(session.get("account_2fa_secret") or "")
+    if not secret:
+        return jsonify({"error": "Primero genera tu código QR para activar 2FA."}), 400
+    if not current_password:
+        return jsonify({"error": "Ingresa tu contraseña actual."}), 400
+    if not re.match(r"^\d{6}$", code):
+        return jsonify({"error": "Ingresa el código numérico de 6 dígitos."}), 400
+
+    conn = get_conn()
+    try:
+        session_user = _current_user(conn)
+        row = conn.execute(
+            "SELECT id, password_hash FROM users WHERE id = ?", (session_user["id"],)
+        ).fetchone()
+        if not check_password_hash(row["password_hash"], current_password):
+            return jsonify({"error": "La contraseña actual es incorrecta."}), 401
+
+        matched_step = verify_totp(secret, code, last_step=0)
+        if matched_step is None:
+            return jsonify({"error": "Código inválido. Revisa la hora de tu celular e inténtalo de nuevo."}), 400
+
+        conn.execute(
+            "UPDATE users SET totp_secret = ?, totp_enabled = 1, totp_last_step = ? WHERE id = ?",
+            (secret, matched_step, session_user["id"]),
+        )
+        codes = _issue_recovery_codes(conn, session_user["id"])
+        conn.commit()
+        session.pop("account_2fa_secret", None)
+
+        updated = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, email_verified, "
+            "session_version, totp_enabled, created_at FROM users WHERE id = ?",
+            (session_user["id"],),
+        ).fetchone()
+        _log_security_event("totp_enabled", user_id=updated["id"], role=updated["role"])
+        return jsonify({"user": _serialize_user(updated), "recovery_codes": codes}), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/2fa/recovery", methods=["POST"])
+@require_auth
+def account_2fa_regenerate_recovery():
+    limited = _enforce_rate_limit("acct_2fa_recovery", limit=6, window_seconds=900)
+    if limited:
+        return limited
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"current_password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
+    current_password = str(data.get("current_password") or "")
+    if not current_password:
+        return jsonify({"error": "Ingresa tu contraseña actual."}), 400
+
+    conn = get_conn()
+    try:
+        session_user = _current_user(conn)
+        row = conn.execute(
+            "SELECT id, password_hash, totp_enabled FROM users WHERE id = ?", (session_user["id"],)
+        ).fetchone()
+        if not row["totp_enabled"]:
+            return jsonify({"error": "Primero activa la verificación en 2 pasos."}), 400
+        if not check_password_hash(row["password_hash"], current_password):
+            return jsonify({"error": "La contraseña actual es incorrecta."}), 401
+
+        codes = _issue_recovery_codes(conn, session_user["id"])
+        conn.commit()
+        _log_security_event("totp_recovery_regenerated", user_id=session_user["id"])
+        return jsonify({"recovery_codes": codes}), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/2fa/disable", methods=["POST"])
+@require_auth
+def account_2fa_disable():
+    limited = _enforce_rate_limit("acct_2fa_disable", limit=8, window_seconds=900)
+    if limited:
+        return limited
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"current_password", "code"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
+    current_password = str(data.get("current_password") or "")
+    raw_code = str(data.get("code") or "").strip()
+
+    conn = get_conn()
+    try:
+        session_user = _current_user(conn)
+        if session_user["role"] in ("admin", "owner"):
+            return jsonify(
+                {"error": "La verificación en 2 pasos es obligatoria para cuentas de administración y dueño."}
+            ), 403
+        row = conn.execute(
+            "SELECT id, password_hash, totp_secret, totp_enabled, totp_last_step FROM users WHERE id = ?",
+            (session_user["id"],),
+        ).fetchone()
+        if not row["totp_enabled"]:
+            return jsonify({"error": "La verificación en 2 pasos no está activa."}), 400
+        if not check_password_hash(row["password_hash"], current_password):
+            return jsonify({"error": "La contraseña actual es incorrecta."}), 401
+        ok, _ = _verify_totp_or_recovery(conn, row, raw_code)
+        if not ok:
+            return jsonify({"error": "Código 2FA inválido."}), 401
+
+        conn.execute(
+            "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_last_step = 0 WHERE id = ?",
+            (session_user["id"],),
+        )
+        conn.execute("DELETE FROM totp_recovery_codes WHERE user_id = ?", (session_user["id"],))
+        conn.commit()
+        updated = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, email_verified, "
+            "session_version, totp_enabled, created_at FROM users WHERE id = ?",
+            (session_user["id"],),
+        ).fetchone()
+        _log_security_event("totp_disabled", user_id=session_user["id"])
+        return jsonify({"user": _serialize_user(updated)}), 200
     finally:
         conn.close()
 

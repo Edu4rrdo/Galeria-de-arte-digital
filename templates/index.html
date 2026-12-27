@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=13">
+  <link rel="stylesheet" href="/static/css/styles.css?v=14">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -144,6 +144,60 @@
           <button type="button" id="verify-change-btn" class="btn btn-ghost btn-sm">Cambiar correo</button>
         </div>
       </form>
+
+      <!-- 2FA TOTP: Verificar código al iniciar sesión -->
+      <form id="totp-verify-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          Ingresa el código de 6 dígitos de tu app <strong>Authenticator</strong> (o un código de respaldo de 8 caracteres) para <strong id="totp-verify-label"></strong>.
+        </p>
+        <div class="field">
+          <label for="totp-verify-code">Código 2FA o de respaldo</label>
+          <input id="totp-verify-code" class="otp-input totp-code-input" type="text" maxlength="12" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div id="totp-verify-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="totp-verify-btn" class="btn btn-gold btn-full">Verificar y entrar</button>
+        <div class="otp-actions" style="justify-content:center">
+          <button type="button" id="totp-verify-back-btn" class="btn btn-ghost btn-sm">← Volver a iniciar sesión</button>
+        </div>
+      </form>
+
+      <!-- 2FA TOTP: Configuración inicial obligatoria (Admin / Dueño) -->
+      <form id="totp-setup-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          La verificación en 2 pasos es <strong>obligatoria</strong> para tu cuenta (<strong id="totp-setup-label"></strong>). Escanea este código QR con Google Authenticator, Microsoft Authenticator o Authy.
+        </p>
+        <div class="totp-qr-wrap">
+          <img id="totp-setup-qr" src="" alt="Código QR para configurar 2FA">
+        </div>
+        <div class="totp-secret-box">
+          <span class="muted" style="font-size:11px;display:block;margin-bottom:3px">Clave manual (si no puedes escanear):</span>
+          <div class="totp-secret-row">
+            <code id="totp-setup-secret"></code>
+            <button type="button" id="totp-copy-secret-btn" class="btn btn-outline btn-sm">Copiar</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="totp-setup-code">Código de 6 dígitos que muestra tu app</label>
+          <input id="totp-setup-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div id="totp-setup-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="totp-setup-btn" class="btn btn-gold btn-full">Activar 2FA y entrar</button>
+        <div class="otp-actions" style="justify-content:center">
+          <button type="button" id="totp-setup-back-btn" class="btn btn-ghost btn-sm">← Cancelar</button>
+        </div>
+      </form>
+
+      <!-- 2FA TOTP: Mostrar códigos de respaldo (una sola vez) -->
+      <div id="totp-recovery-panel" class="auth-form hidden">
+        <p class="otp-intro">
+          <strong>Guarda estos 8 códigos de respaldo en un lugar seguro.</strong> Cada uno sirve una sola vez si pierdes acceso a tu celular. No se volverán a mostrar.
+        </p>
+        <div id="totp-recovery-grid" class="recovery-codes-grid"></div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
+          <button type="button" id="totp-copy-recovery-btn" class="btn btn-outline btn-full">Copiar códigos</button>
+          <button type="button" id="totp-recovery-done-btn" class="btn btn-gold btn-full">Ya los guardé, continuar</button>
+        </div>
+      </div>
 
       <p class="auth-footer-note">
         Puedes recorrer la galería libremente. Para comprar obras o guardar favoritos inicia sesión o verifica tu correo.
@@ -477,6 +531,73 @@
               <div id="acc-password-error" class="form-error hidden" role="alert"></div>
               <button type="submit" id="acc-password-btn" class="btn btn-gold">Actualizar contraseña</button>
             </form>
+          </div>
+
+          <div class="account-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+              <h3 style="margin:0">Seguridad 2FA (Authenticator)</h3>
+              <span id="acc-2fa-badge" class="status-badge"></span>
+            </div>
+            <p class="muted" id="acc-2fa-desc" style="font-size:12.5px;margin:0 0 14px"></p>
+
+            <!-- Cuando 2FA está activo -->
+            <div id="acc-2fa-enabled-box" class="hidden">
+              <p class="muted" style="font-size:12.5px;margin:0 0 12px">
+                Códigos de respaldo disponibles: <strong id="acc-2fa-remaining" style="color:var(--gold-bright)">0</strong>
+              </p>
+              <form id="acc-2fa-regen-form">
+                <div class="field">
+                  <label for="acc-2fa-regen-pw">Contraseña actual para regenerar códigos</label>
+                  <input id="acc-2fa-regen-pw" type="password" placeholder="••••••••" required>
+                </div>
+                <div id="acc-2fa-regen-error" class="form-error hidden" role="alert"></div>
+                <button type="submit" class="btn btn-outline btn-sm">Generar 8 códigos nuevos</button>
+              </form>
+
+              <div id="acc-2fa-new-codes-box" class="hidden" style="margin-top:14px">
+                <p class="muted" style="font-size:12px;margin:0 0 8px">Guarda estos nuevos códigos (se muestran una sola vez):</p>
+                <div id="acc-2fa-codes-grid" class="recovery-codes-grid"></div>
+                <button type="button" id="acc-2fa-copy-codes-btn" class="btn btn-gold btn-sm" style="margin-top:10px">Copiar códigos</button>
+              </div>
+
+              <div id="acc-2fa-disable-wrap" class="hidden" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border-subtle)">
+                <form id="acc-2fa-disable-form">
+                  <div class="field">
+                    <label for="acc-2fa-dis-pw">Contraseña actual</label>
+                    <input id="acc-2fa-dis-pw" type="password" placeholder="••••••••" required>
+                  </div>
+                  <div class="field">
+                    <label for="acc-2fa-dis-code">Código 2FA o respaldo</label>
+                    <input id="acc-2fa-dis-code" type="text" maxlength="12" placeholder="000000" required>
+                  </div>
+                  <div id="acc-2fa-dis-error" class="form-error hidden" role="alert"></div>
+                  <button type="submit" class="btn btn-danger btn-sm">Desactivar 2FA</button>
+                </form>
+              </div>
+            </div>
+
+            <!-- Cuando 2FA está desactivado (clientes opcionales) -->
+            <div id="acc-2fa-disabled-box" class="hidden">
+              <button type="button" id="acc-2fa-start-btn" class="btn btn-gold btn-sm">Activar 2FA con Authenticator</button>
+              <form id="acc-2fa-setup-form" class="hidden" style="margin-top:14px">
+                <div class="totp-qr-wrap">
+                  <img id="acc-2fa-qr" src="" alt="Código QR 2FA">
+                </div>
+                <div class="totp-secret-box">
+                  <code id="acc-2fa-secret"></code>
+                </div>
+                <div class="field">
+                  <label for="acc-2fa-enable-pw">Tu contraseña actual</label>
+                  <input id="acc-2fa-enable-pw" type="password" placeholder="••••••••" required>
+                </div>
+                <div class="field">
+                  <label for="acc-2fa-enable-code">Código de 6 dígitos</label>
+                  <input id="acc-2fa-enable-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" required>
+                </div>
+                <div id="acc-2fa-enable-error" class="form-error hidden" role="alert"></div>
+                <button type="submit" class="btn btn-gold btn-sm">Confirmar y activar 2FA</button>
+              </form>
+            </div>
           </div>
         </div>
       </section>
@@ -1108,6 +1229,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=17"></script>
+  <script src="/static/js/app.js?v=18"></script>
 </body>
 </html>
