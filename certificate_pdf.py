@@ -176,7 +176,11 @@ def _draw_logo_emblem(c: canvas.Canvas, cx: float, cy: float, radius: float = 20
 
 
 def _draw_header(
-    c: canvas.Canvas, settings: dict, folio: str, issued_label: str
+    c: canvas.Canvas,
+    settings: dict,
+    folio: str,
+    issued_label: str,
+    subtitle: str = "CERTIFICADO DE AUTENTICIDAD Y FICHA TÉCNICA",
 ) -> float:
     """Dibuja el encabezado de la galería y el recuadro de folio. Devuelve Y inferior."""
     left_x = 50
@@ -200,7 +204,7 @@ def _draw_header(
 
     c.setFillColor(COLOR_GOLD)
     c.setFont("Helvetica-Bold", 6.8)
-    c.drawString(text_x, emblem_cy - 5, "CERTIFICADO DE AUTENTICIDAD Y FICHA TÉCNICA")
+    c.drawString(text_x, emblem_cy - 5, _pdf_safe(subtitle))
 
     c.setFillColor(COLOR_MUTED)
     c.setFont("Helvetica", 7.8)
@@ -415,16 +419,26 @@ def build_artwork_certificate_pdf(
     title = _pdf_safe(artwork.get("title") or "Obra sin título")
     folio = _pdf_safe(artwork.get("certificate_folio") or "GAL-COA-SIN-FOLIO")
 
-    c.setTitle(f"Certificado de Autenticidad - {title} ({folio})")
+    same_person = bool(artist) and (
+        _normalize_person_name(artist) == _normalize_person_name(director_name)
+    )
+    if same_person:
+        doc_label = "Certificado de Autenticidad"
+        header_subtitle = "CERTIFICADO DE AUTENTICIDAD Y FICHA TÉCNICA"
+    else:
+        doc_label = "Certificado de Procedencia"
+        header_subtitle = "CERTIFICADO DE PROCEDENCIA Y FICHA TÉCNICA"
+
+    c.setTitle(f"{doc_label} - {title} ({folio})")
     c.setAuthor(gallery_name)
-    c.setSubject(f"Certificado de Autenticidad y Ficha Técnica - Folio {folio}")
+    c.setSubject(f"{doc_label} y Ficha Técnica - Folio {folio}")
 
     # 1. Marco decorativo doble
     _draw_double_border(c)
 
     # 2. Encabezado + folio
     issued_label = f"Emitido: {_format_spanish_date()}"
-    header_bottom = _draw_header(c, settings, folio, issued_label)
+    header_bottom = _draw_header(c, settings, folio, issued_label, subtitle=header_subtitle)
 
     # 3. Fotografía centrada
     photo_top = header_bottom - 14
@@ -454,14 +468,22 @@ def build_artwork_certificate_pdf(
     spec_top = orn_y - 12
     spec_bottom = _draw_spec_grid(c, spec_top, artwork, folio, order_context)
 
-    # 6. Declaración de autenticidad
-    statement_text = (
-        f"Por medio del presente documento, {gallery_name} certifica que la obra titulada "
-        f"“{title}”, realizada por {artist}, es una creación original registrada en nuestro "
-        f"archivo permanente bajo el folio {folio}. Este certificado acredita su autenticidad "
-        f"y procedencia. Todos los derechos de reproducción y propiedad intelectual permanecen "
-        f"reservados a favor del autor."
-    )
+    # 6. Declaración formal (autenticidad si es obra propia; procedencia si es de otro artista)
+    if same_person:
+        statement_text = (
+            f"Por medio del presente documento, {gallery_name} certifica que la obra titulada "
+            f"“{title}”, realizada por {artist}, es una creación original registrada en nuestro "
+            f"archivo permanente bajo el folio {folio}. Este certificado acredita su autenticidad "
+            f"y procedencia. Todos los derechos de reproducción y propiedad intelectual permanecen "
+            f"reservados a favor del autor."
+        )
+    else:
+        statement_text = (
+            f"Por medio del presente documento, {gallery_name} certifica la procedencia y el "
+            f"registro en catálogo de la obra titulada “{title}”, de autoría de {artist}, "
+            f"archivada bajo el folio {folio}. Este documento acredita su adquisición y respaldo "
+            f"a través de {gallery_name}. Los derechos de autor corresponden a su respectivo titular."
+        )
     stmt_lines = _truncate_lines(statement_text, "Times-Roman", 8.8, PAGE_W - 112, 4)
     stmt_y = spec_bottom - 18
     c.setFillColor(COLOR_INK)
@@ -487,63 +509,31 @@ def build_artwork_certificate_pdf(
     c.setFont("Helvetica", 6.8)
     c.drawCentredString(PAGE_W / 2, 39, footer_line)
 
-    # Firmas: una sola si artista y dirección son la misma persona; dos si son distintos
+    # Firma única de la galería (nunca deja una línea en blanco para artistas externos)
     sig_line_y = 92
-    same_person = bool(artist) and (
-        _normalize_person_name(artist) == _normalize_person_name(director_name)
+    sig_x1, sig_x2 = 110, 340
+    sig_cx = (sig_x1 + sig_x2) / 2
+    signer_name = artist if same_person else director_name
+    signer_role = (
+        f"Artista y Dirección · {gallery_name}"
+        if same_person
+        else f"Dirección · {gallery_name}"
     )
-    if same_person:
-        sig_x1, sig_x2 = 110, 340
-        sig_cx = (sig_x1 + sig_x2) / 2
-        c.setStrokeColor(COLOR_INK)
-        c.setLineWidth(0.75)
-        c.line(sig_x1, sig_line_y, sig_x2, sig_line_y)
-        c.setFillColor(COLOR_INK)
-        c.setFont("Helvetica-Bold", 8.5)
-        c.drawCentredString(
-            sig_cx, sig_line_y - 11, _truncate_lines(artist, "Helvetica-Bold", 8.5, 224, 1)[0]
-        )
-        c.setFillColor(COLOR_MUTED)
-        c.setFont("Helvetica", 7.2)
-        c.drawCentredString(
-            sig_cx,
-            sig_line_y - 21,
-            _truncate_lines(f"Artista y Dirección · {gallery_name}", "Helvetica", 7.2, 224, 1)[0],
-        )
-    else:
-        # Firma 1: Artista
-        sig1_x1, sig1_x2 = 54, 210
-        sig1_cx = (sig1_x1 + sig1_x2) / 2
-        c.setStrokeColor(COLOR_INK)
-        c.setLineWidth(0.75)
-        c.line(sig1_x1, sig_line_y, sig1_x2, sig_line_y)
-        c.setFillColor(COLOR_INK)
-        c.setFont("Helvetica-Bold", 8.2)
-        c.drawCentredString(
-            sig1_cx, sig_line_y - 11, _truncate_lines(artist, "Helvetica-Bold", 8.2, 152, 1)[0]
-        )
-        c.setFillColor(COLOR_MUTED)
-        c.setFont("Helvetica", 7.1)
-        c.drawCentredString(sig1_cx, sig_line_y - 21, "Firma del Artista")
-
-        # Firma 2: Dirección de galería
-        sig2_x1, sig2_x2 = 236, 404
-        sig2_cx = (sig2_x1 + sig2_x2) / 2
-        c.setStrokeColor(COLOR_INK)
-        c.setLineWidth(0.75)
-        c.line(sig2_x1, sig_line_y, sig2_x2, sig_line_y)
-        c.setFillColor(COLOR_INK)
-        c.setFont("Helvetica-Bold", 8.2)
-        c.drawCentredString(
-            sig2_cx, sig_line_y - 11, _truncate_lines(director_name, "Helvetica-Bold", 8.2, 164, 1)[0]
-        )
-        c.setFillColor(COLOR_MUTED)
-        c.setFont("Helvetica", 7.1)
-        c.drawCentredString(
-            sig2_cx,
-            sig_line_y - 21,
-            _truncate_lines(f"Dirección · {gallery_name}", "Helvetica", 7.1, 164, 1)[0],
-        )
+    c.setStrokeColor(COLOR_INK)
+    c.setLineWidth(0.75)
+    c.line(sig_x1, sig_line_y, sig_x2, sig_line_y)
+    c.setFillColor(COLOR_INK)
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawCentredString(
+        sig_cx, sig_line_y - 11, _truncate_lines(signer_name, "Helvetica-Bold", 8.5, 224, 1)[0]
+    )
+    c.setFillColor(COLOR_MUTED)
+    c.setFont("Helvetica", 7.2)
+    c.drawCentredString(
+        sig_cx,
+        sig_line_y - 21,
+        _truncate_lines(signer_role, "Helvetica", 7.2, 224, 1)[0],
+    )
 
     # QR de verificación en línea
     if public_url:
