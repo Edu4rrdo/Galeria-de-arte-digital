@@ -533,9 +533,25 @@ def handle_500(err):
     return "Error interno del servidor.", 500
 
 
+def _clean_social_url(value: str) -> str:
+    url = str(value or "").strip()[:300]
+    if not url:
+        return ""
+    if not re.match(r"^https?://[^\s]+$", url, re.IGNORECASE):
+        raise ValueError("El enlace de red social debe comenzar con https:// o http://")
+    return url
+
+
 def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
     gallery_name = settings.get("gallery_name", "Galán Galería Digital")
     artist_name = settings.get("artist_name", ARTIST_DEFAULT)
+    same_as = [
+        u for u in (
+            (settings.get("social_facebook") or "").strip(),
+            (settings.get("social_tiktok") or "").strip(),
+        )
+        if u and u.lower().startswith(("http://", "https://"))
+    ]
     meta_desc = (
         f"Compra cuadros originales pintados a mano por {artist_name} en {gallery_name}. "
         f"Óleo, acrílico y técnica mixta desde Veracruz con certificado de autenticidad y envío asegurado a todo México."
@@ -549,30 +565,35 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
         "WHERE slug != '' AND status IN ('disponible', 'exhibicion') "
         "ORDER BY featured DESC, display_order ASC, id ASC LIMIT 24"
     ).fetchall()
+    founder_node = {
+        "@type": "Person",
+        "name": artist_name,
+    }
+    gallery_node = {
+        "@type": "ArtGallery",
+        "name": gallery_name,
+        "alternateName": "Galería Galán",
+        "url": f"{base_url}/",
+        "image": f"{base_url}/media/og-cover",
+        "logo": f"{base_url}/static/apple-touch-icon.png",
+        "description": meta_desc,
+        "priceRange": "$$",
+        "founder": founder_node,
+        "address": {
+            "@type": "PostalAddress",
+            "addressLocality": settings.get("origin_city", "Boca del Río"),
+            "addressRegion": "Veracruz",
+            "postalCode": settings.get("origin_postal_code", "94290"),
+            "addressCountry": "MX",
+        },
+    }
+    if same_as:
+        founder_node["sameAs"] = same_as
+        gallery_node["sameAs"] = same_as
     jsonld = {
         "@context": "https://schema.org",
         "@graph": [
-            {
-                "@type": "ArtGallery",
-                "name": gallery_name,
-                "alternateName": "Galería Galán",
-                "url": f"{base_url}/",
-                "image": f"{base_url}/media/og-cover",
-                "logo": f"{base_url}/static/apple-touch-icon.png",
-                "description": meta_desc,
-                "priceRange": "$$",
-                "founder": {
-                    "@type": "Person",
-                    "name": artist_name,
-                },
-                "address": {
-                    "@type": "PostalAddress",
-                    "addressLocality": settings.get("origin_city", "Boca del Río"),
-                    "addressRegion": "Veracruz",
-                    "postalCode": settings.get("origin_postal_code", "94290"),
-                    "addressCountry": "MX",
-                },
-            },
+            gallery_node,
             {
                 "@type": "WebSite",
                 "name": gallery_name,
@@ -790,6 +811,13 @@ def _serialize_artist(settings: dict) -> dict:
     }
 
 
+def _serialize_social(settings: dict) -> dict:
+    return {
+        "facebook": (settings.get("social_facebook") or "").strip(),
+        "tiktok": (settings.get("social_tiktok") or "").strip(),
+    }
+
+
 def _serialize_public_settings(settings: dict, include_origin: bool = False) -> dict:
     data = {
         "gallery_name": settings["gallery_name"],
@@ -801,6 +829,7 @@ def _serialize_public_settings(settings: dict, include_origin: bool = False) -> 
         "auto_generate_label": settings.get("auto_generate_label", "true") == "true",
         "contact_email": settings["contact_email"],
         "artist": _serialize_artist(settings),
+        "social": _serialize_social(settings),
     }
     if include_origin:
         data["origin"] = _origin_from_settings(settings)
@@ -827,6 +856,7 @@ def public_config():
                 "email_verification_enabled": is_email_configured(),
                 "envia_enabled": is_envia_configured(),
                 "artist": _serialize_artist(settings),
+                "social": _serialize_social(settings),
             }
         )
     finally:
@@ -2941,6 +2971,12 @@ def update_settings():
             updates["artist_quote"] = str(data["artist_quote"]).strip()[:240]
         if "artist_bio" in data:
             updates["artist_bio"] = str(data["artist_bio"]).strip()[:1500]
+        for social_key in ("social_facebook", "social_tiktok"):
+            if social_key in data:
+                try:
+                    updates[social_key] = _clean_social_url(data[social_key])
+                except ValueError as exc:
+                    return jsonify({"error": str(exc)}), 400
         if "shipping_insured_default" in data:
             updates["shipping_insured_default"] = (
                 "true" if _parse_bool(data["shipping_insured_default"]) else "false"

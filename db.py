@@ -31,6 +31,8 @@ DEFAULT_SETTINGS = {
         "Puedes editar esta biografía y subir la fotografía del artista desde el Panel de Gestión."
     ),
     "artist_photo": "",
+    "social_facebook": "https://www.facebook.com/profile.php?id=100058661873718",
+    "social_tiktok": "https://www.tiktok.com/@galan.arte",
     "origin_name": "Galería Galán",
     "origin_phone": "2290000000",
     "origin_street": "Av. Independencia",

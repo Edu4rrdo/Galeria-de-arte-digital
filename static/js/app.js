@@ -25,6 +25,10 @@
         bio: "",
         photo_url: "",
       },
+      social: {
+        facebook: "https://www.facebook.com/profile.php?id=100058661873718",
+        tiktok: "https://www.tiktok.com/@galan.arte",
+      },
     },
     shippingRates: [],
     selectedRate: null,
@@ -259,6 +263,40 @@
     document.getElementById("nav-gallery-name").textContent = shortName;
     fillCategorySelects();
     renderArtistIntro();
+    renderSocialLinks();
+  }
+
+  function renderSocialLinks() {
+    const social = state.config.social || {};
+    const fbUrl = (social.facebook || "").trim();
+    const ttUrl = (social.tiktok || "").trim();
+    const hasAny = Boolean(fbUrl || ttUrl);
+
+    const row = document.getElementById("artist-social-row");
+    if (row) row.classList.toggle("hidden", !hasAny);
+
+    [
+      ["artist-social-fb", fbUrl],
+      ["footer-social-fb", fbUrl],
+      ["artist-social-tt", ttUrl],
+      ["footer-social-tt", ttUrl],
+    ].forEach(([id, url]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (url && /^https?:\/\//i.test(url)) {
+        el.href = url;
+        el.classList.remove("hidden");
+      } else {
+        el.classList.add("hidden");
+      }
+    });
+
+    const footerBrand = document.getElementById("footer-brand");
+    const footerArtist = document.getElementById("footer-artist");
+    if (footerBrand) footerBrand.textContent = state.config.gallery_name || "Galán Galería Digital";
+    if (footerArtist) {
+      footerArtist.textContent = `Obras originales de ${state.config.artist?.name || "Humberto Batista Galán"}`;
+    }
   }
 
   function renderArtistIntro() {
@@ -1635,7 +1673,12 @@
       document.getElementById("set-artist-quote").value = art.quote || "";
       document.getElementById("set-artist-bio").value = art.bio || "";
       state.config.artist = art;
+      const social = s.social || {};
+      document.getElementById("set-social-facebook").value = social.facebook || "";
+      document.getElementById("set-social-tiktok").value = social.tiktok || "";
+      state.config.social = social;
       renderArtistIntro();
+      renderSocialLinks();
       const orig = s.origin || {};
       document.getElementById("set-origin-name").value = orig.name || "";
       document.getElementById("set-origin-phone").value = orig.phone || "";
@@ -1844,6 +1887,8 @@
           artist_subtitle: document.getElementById("set-artist-subtitle").value.trim(),
           artist_quote: document.getElementById("set-artist-quote").value.trim(),
           artist_bio: document.getElementById("set-artist-bio").value.trim(),
+          social_facebook: document.getElementById("set-social-facebook").value.trim(),
+          social_tiktok: document.getElementById("set-social-tiktok").value.trim(),
           origin_name: document.getElementById("set-origin-name").value.trim(),
           origin_phone: document.getElementById("set-origin-phone").value.trim(),
           origin_postal_code: document.getElementById("set-origin-cp").value.replace(/\D/g, ""),
