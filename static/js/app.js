@@ -32,6 +32,8 @@
     resendTimer: null,
     resendCountdown: 0,
     reopenCartAfterAuth: false,
+    modalZoom: 1,
+    lbZoom: 1,
     user: null,
     artworks: [],
     roomName: "Todas las Salas",
@@ -701,9 +703,112 @@
       art.is_favorite ? "Quitar de favoritos" : "Guardar favorito";
 
     setDetailVisualMode("original");
+    setModalZoom(1);
     openModal("artwork-modal");
     const closeBtn = document.querySelector("#artwork-modal .modal-close");
     if (closeBtn) closeBtn.focus();
+  }
+
+  function applyZoom(stageEl, imgEl, levelEl, scale, originX = 50, originY = 50) {
+    const clamped = Math.min(3.5, Math.max(1, Math.round(scale * 10) / 10));
+    imgEl.style.transformOrigin = `${originX}% ${originY}%`;
+    imgEl.style.transform = clamped > 1 ? `scale(${clamped})` : "scale(1)";
+    stageEl.classList.toggle("is-zoomed", clamped > 1);
+    if (levelEl) levelEl.textContent = `${Math.round(clamped * 100)}%`;
+    return clamped;
+  }
+
+  function setModalZoom(scale, originX = 50, originY = 50) {
+    const stage = document.getElementById("modal-zoom-stage");
+    const img = document.getElementById("modal-art-img");
+    const label = document.getElementById("zoom-level-label");
+    if (!stage || !img) return;
+    state.modalZoom = applyZoom(stage, img, label, scale, originX, originY);
+  }
+
+  function setLbZoom(scale, originX = 50, originY = 50) {
+    const stage = document.getElementById("zoom-lb-stage");
+    const img = document.getElementById("zoom-lb-img");
+    const label = document.getElementById("zoom-lb-level");
+    if (!stage || !img) return;
+    state.lbZoom = applyZoom(stage, img, label, scale, originX, originY);
+  }
+
+  function openFullscreenZoom() {
+    if (!state.detailArtwork) return;
+    const art = state.detailArtwork;
+    const lbImg = document.getElementById("zoom-lb-img");
+    lbImg.src = art.detail_url || art.image_url;
+    lbImg.alt = `${art.title} — obra original de ${art.artist}`;
+    document.getElementById("zoom-lb-title").textContent = `${art.title} (${art.dimensions})`;
+    setLbZoom(1);
+    document.getElementById("zoom-lightbox").classList.remove("hidden");
+  }
+
+  function closeFullscreenZoom() {
+    document.getElementById("zoom-lightbox").classList.add("hidden");
+    setLbZoom(1);
+  }
+
+  function bindZoomStage(stageId, imgId, getZoom, setZoom) {
+    const stage = document.getElementById(stageId);
+    const img = document.getElementById(imgId);
+    if (!stage || !img) return;
+
+    const getOrigin = (clientX, clientY) => {
+      const rect = stage.getBoundingClientRect();
+      const ox = Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100));
+      const oy = Math.min(100, Math.max(0, ((clientY - rect.top) / rect.height) * 100));
+      return [ox, oy];
+    };
+
+    stage.addEventListener("click", (e) => {
+      const [ox, oy] = getOrigin(e.clientX, e.clientY);
+      if (getZoom() > 1) {
+        setZoom(1, 50, 50);
+      } else {
+        setZoom(2.4, ox, oy);
+      }
+    });
+
+    stage.addEventListener("mousemove", (e) => {
+      if (getZoom() <= 1) return;
+      stage.classList.add("is-panning");
+      const [ox, oy] = getOrigin(e.clientX, e.clientY);
+      img.style.transformOrigin = `${ox}% ${oy}%`;
+    });
+
+    stage.addEventListener("mouseleave", () => {
+      stage.classList.remove("is-panning");
+    });
+
+    stage.addEventListener(
+      "touchmove",
+      (e) => {
+        if (getZoom() <= 1 || !e.touches[0]) return;
+        e.preventDefault();
+        stage.classList.add("is-panning");
+        const [ox, oy] = getOrigin(e.touches[0].clientX, e.touches[0].clientY);
+        img.style.transformOrigin = `${ox}% ${oy}%`;
+      },
+      { passive: false }
+    );
+
+    stage.addEventListener("touchend", () => {
+      stage.classList.remove("is-panning");
+    });
+
+    stage.addEventListener(
+      "wheel",
+      (e) => {
+        if (getZoom() <= 1 && e.deltaY >= 0) return;
+        e.preventDefault();
+        const [ox, oy] = getOrigin(e.clientX, e.clientY);
+        const step = e.deltaY < 0 ? 0.35 : -0.35;
+        setZoom(getZoom() + step, ox, oy);
+      },
+      { passive: false }
+    );
   }
 
   function stepDetailModal(delta) {
@@ -716,6 +821,7 @@
   }
 
   function setDetailVisualMode(mode) {
+    if (mode !== "original") setModalZoom(1);
     document.querySelectorAll(".mode-tab").forEach((t) => {
       t.classList.toggle("active", t.dataset.visualMode === mode);
     });
@@ -1469,6 +1575,7 @@
 
   function closeModal(id) {
     document.getElementById(id).classList.add("hidden");
+    if (id === "artwork-modal") setModalZoom(1);
   }
 
   // ---- Event Wiring ----
@@ -1786,18 +1893,24 @@
 
     // Keyboard navigation in virtual gallery & artwork lightbox
     document.addEventListener("keydown", (e) => {
+      const lbOpen = !document.getElementById("zoom-lightbox").classList.contains("hidden");
       const detailOpen = !document.getElementById("artwork-modal").classList.contains("hidden");
       const anyOtherModalOpen =
         !document.getElementById("artwork-form-modal").classList.contains("hidden") ||
         !document.getElementById("user-form-modal").classList.contains("hidden") ||
         !document.getElementById("cart-drawer").classList.contains("hidden");
       if (e.key === "Escape") {
+        if (lbOpen) {
+          closeFullscreenZoom();
+          return;
+        }
         closeModal("artwork-modal");
         closeModal("artwork-form-modal");
         closeModal("user-form-modal");
         closeCart();
         return;
       }
+      if (lbOpen) return;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
       if (detailOpen) {
         if (e.key === "ArrowLeft") stepDetailModal(-1);
@@ -1842,6 +1955,36 @@
         toast(shareUrl, "info");
       }
     });
+
+    // Floating topbar elevated shadow on scroll
+    const topbarEl = document.querySelector(".topbar");
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (topbarEl) topbarEl.classList.toggle("scrolled", window.scrollY > 12);
+      },
+      { passive: true }
+    );
+
+    // Interactive artwork zoom (modal + fullscreen lightbox)
+    bindZoomStage("modal-zoom-stage", "modal-art-img", () => state.modalZoom, setModalZoom);
+    bindZoomStage("zoom-lb-stage", "zoom-lb-img", () => state.lbZoom, setLbZoom);
+    document.getElementById("zoom-in-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      setModalZoom(state.modalZoom + 0.6);
+    });
+    document.getElementById("zoom-out-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      setModalZoom(state.modalZoom - 0.6);
+    });
+    document.getElementById("zoom-fullscreen-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      openFullscreenZoom();
+    });
+    document.getElementById("zoom-lb-close").addEventListener("click", closeFullscreenZoom);
+    document.getElementById("zoom-lb-in").addEventListener("click", () => setLbZoom(state.lbZoom + 0.6));
+    document.getElementById("zoom-lb-out").addEventListener("click", () => setLbZoom(state.lbZoom - 0.6));
+    document.getElementById("zoom-lb-reset").addEventListener("click", () => setLbZoom(1));
 
     // Cart drawer
     document.getElementById("cart-open-btn").addEventListener("click", openCart);

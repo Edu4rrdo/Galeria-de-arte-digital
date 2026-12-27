@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=4">
+  <link rel="stylesheet" href="/static/css/styles.css?v=5">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -523,9 +523,18 @@
           </div>
           <div id="detail-view-original" class="detail-original-wrap">
             <button type="button" class="modal-art-nav prev" id="modal-art-prev" aria-label="Obra anterior">‹</button>
-            <img id="modal-art-img" src="" alt="">
+            <div class="zoom-stage" id="modal-zoom-stage" title="Toca la obra para acercar">
+              <img id="modal-art-img" src="" alt="">
+            </div>
             <button type="button" class="modal-art-nav next" id="modal-art-next" aria-label="Siguiente obra">›</button>
+            <div class="zoom-toolbar" aria-label="Controles de zoom">
+              <button type="button" class="zoom-btn" id="zoom-out-btn" aria-label="Alejar">−</button>
+              <span class="zoom-level" id="zoom-level-label">100%</span>
+              <button type="button" class="zoom-btn" id="zoom-in-btn" aria-label="Acercar">+</button>
+              <button type="button" class="zoom-btn" id="zoom-fullscreen-btn" title="Ver en pantalla completa" aria-label="Pantalla completa">⛶</button>
+            </div>
           </div>
+          <p class="zoom-hint">Toca la imagen para acercar y mueve el cursor o desliza para explorar el detalle.</p>
           <div id="detail-view-room" class="detail-room-wrap hidden">
             <div class="mockup-wall">
               <div class="mockup-spot"></div>
@@ -798,6 +807,23 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=4"></script>
+  <!-- Visor Pantalla Completa con Zoom -->
+  <div id="zoom-lightbox" class="zoom-lightbox hidden" role="dialog" aria-modal="true" aria-label="Vista ampliada de la obra">
+    <button type="button" class="zoom-lb-close" id="zoom-lb-close" aria-label="Cerrar pantalla completa">&times;</button>
+    <div class="zoom-lb-stage" id="zoom-lb-stage">
+      <img id="zoom-lb-img" src="" alt="">
+    </div>
+    <div class="zoom-lb-bar">
+      <span id="zoom-lb-title" class="zoom-lb-title"></span>
+      <div class="zoom-lb-controls">
+        <button type="button" class="zoom-btn" id="zoom-lb-out" aria-label="Alejar">−</button>
+        <span class="zoom-level" id="zoom-lb-level">100%</span>
+        <button type="button" class="zoom-btn" id="zoom-lb-in" aria-label="Acercar">+</button>
+        <button type="button" class="zoom-btn" id="zoom-lb-reset" title="Restablecer">1:1</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js?v=5"></script>
 </body>
 </html>
