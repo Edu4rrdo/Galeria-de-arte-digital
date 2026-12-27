@@ -113,32 +113,40 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
             (username, email, full_name, role, password_hash, now),
         )
     else:
-        # Sincroniza rol, correo (si no colisiona con otro usuario), nombre, estado activo y contraseña.
+        # Sincroniza rol, usuario y correo (si no colisionan con otro usuario), nombre, estado activo y contraseña.
+        username_conflict = conn.execute(
+            "SELECT id FROM users WHERE LOWER(username) = ? AND id != ?",
+            (username, existing["id"]),
+        ).fetchone()
         email_conflict = conn.execute(
             "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
             (email, existing["id"]),
         ).fetchone()
-        if email_conflict is None:
-            conn.execute(
-                """
-                UPDATE users
-                   SET role = ?, email = ?, full_name = ?, password_hash = ?, is_active = 1
-                 WHERE id = ?
-                """,
-                (role, email, full_name, password_hash, existing["id"]),
+
+        updates = ["role = ?", "full_name = ?", "password_hash = ?", "is_active = 1"]
+        params = [role, full_name, password_hash]
+
+        if username_conflict is None:
+            updates.append("username = ?")
+            params.append(username)
+        else:
+            print(
+                f"[AVISO] No se actualizó el usuario de '{role}' a {username} porque ya pertenece a otro usuario."
             )
+
+        if email_conflict is None:
+            updates.append("email = ?")
+            params.append(email)
         else:
             print(
                 f"[AVISO] No se actualizó el correo de '{role}' a {email} porque ya pertenece a otro usuario."
             )
-            conn.execute(
-                """
-                UPDATE users
-                   SET role = ?, full_name = ?, password_hash = ?, is_active = 1
-                 WHERE id = ?
-                """,
-                (role, full_name, password_hash, existing["id"]),
-            )
+
+        params.append(existing["id"])
+        conn.execute(
+            f"UPDATE users SET {', '.join(updates)} WHERE id = ?",
+            params,
+        )
 
 
 def slugify_title(title: str, fallback: str = "obra") -> str:
