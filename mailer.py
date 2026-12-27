@@ -1,4 +1,4 @@
-"""Envío de correos transaccionales (códigos de verificación) por SMTP o Resend API."""
+"""Envío de correos transaccionales (verificación de cuenta y avisos de pedidos) por SMTP o Resend API."""
 
 import html
 import logging
@@ -157,6 +157,228 @@ def _send_via_smtp(to_email: str, subject: str, text_body: str, html_body: str, 
         raise MailerError("No fue posible enviar el correo de verificación por SMTP.") from exc
 
 
+def _send_email(to_email: str, subject: str, text_body: str, html_body: str, gallery_name: str) -> None:
+    if not is_email_configured():
+        raise MailerError(
+            "El envío de correos no está configurado todavía (falta SMTP o RESEND_API_KEY en .env)."
+        )
+    resend = _get_resend_config()
+    if resend["api_key"] and resend["from_email"]:
+        _send_via_resend(to_email, subject, text_body, html_body, resend)
+        return
+    smtp = _get_smtp_config()
+    _send_via_smtp(to_email, subject, text_body, html_body, smtp, gallery_name)
+
+
+def _fmt_mxn(value) -> str:
+    try:
+        amount = float(value or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    return f"${amount:,.2f} MXN"
+
+
+def _build_order_notification_content(
+    order: dict,
+    gallery_name: str,
+    base_url: str = "",
+    event: str = "created",
+) -> tuple[str, str, str]:
+    order_code = str(order.get("order_code") or "").strip()
+    total_fmt = _fmt_mxn(order.get("total_mxn"))
+    subtotal_fmt = _fmt_mxn(order.get("subtotal_mxn"))
+    shipping_val = float(order.get("shipping_mxn") or 0)
+    service_name = str(order.get("shipping_service_name") or "").strip()
+    if shipping_val > 0:
+        shipping_fmt = _fmt_mxn(shipping_val) + (f" ({service_name})" if service_name else "")
+    else:
+        shipping_fmt = "Por acordar"
+
+    is_paid = event == "paid"
+    eyebrow = "Pago aprobado en Mercado Pago" if is_paid else "Nuevo pedido recibido"
+    headline = (
+        f"Se confirmó el pago del pedido {order_code}"
+        if is_paid
+        else f"Tienes un nuevo pedido: {order_code}"
+    )
+    subject = (
+        f"Pago confirmado {order_code} ({total_fmt}) — {gallery_name}"
+        if is_paid
+        else f"Nuevo pedido {order_code} ({total_fmt}) — {gallery_name}"
+    )
+
+    customer_name = str(order.get("customer_name") or "")
+    customer_email = str(order.get("customer_email") or "")
+    customer_phone = str(order.get("customer_phone") or "")
+    shipping_address = str(order.get("shipping_address") or "")
+    payment_method = str(order.get("payment_method") or "")
+    payment_status = str(order.get("payment_status") or "pendiente")
+    order_status = str(order.get("status") or "pendiente")
+    notes = str(order.get("notes") or "").strip()
+
+    tracking_number = str(order.get("tracking_number") or "").strip()
+    label_url = str(order.get("label_url") or "").strip()
+    label_status = str(order.get("label_status") or "").strip()
+    label_error = str(order.get("label_error") or "").strip()
+    has_active_label = bool(
+        label_url and label_status != "cancelada" and label_url.lower().startswith(("http://", "https://"))
+    )
+
+    items = order.get("items") or []
+    text_items = "\n".join(
+        f"  - {it.get('title', 'Obra')} ({it.get('dimensions', '')}): {_fmt_mxn(it.get('price_mxn'))}"
+        for it in items
+    )
+    text_lines = [
+        eyebrow.upper(),
+        headline,
+        "",
+        f"Folio: {order_code}",
+        f"Estado del pedido: {order_status}",
+        f"Método de pago: {payment_method} (estado: {payment_status})",
+        "",
+        "Obras:",
+        text_items or "  (Sin detalle)",
+        "",
+        f"Subtotal: {subtotal_fmt}",
+        f"Envío: {shipping_fmt}",
+        f"Total: {total_fmt}",
+        "",
+        "Datos del cliente:",
+        f"  Nombre: {customer_name}",
+        f"  Correo: {customer_email}",
+        f"  Teléfono/WhatsApp: {customer_phone}",
+        f"  Dirección: {shipping_address}",
+    ]
+    if notes:
+        text_lines.append(f"  Notas: {notes}")
+    if has_active_label:
+        text_lines.extend(["", f"Guía Envia.com: {tracking_number or 'Generada'}", f"Descargar PDF: {label_url}"])
+    elif label_error:
+        text_lines.extend(["", f"Aviso Envia.com: {label_error}"])
+    if base_url:
+        text_lines.extend(["", f"Ver en el Panel de Gestión: {base_url.rstrip('/')}/"])
+    text_body = "\n".join(text_lines) + "\n"
+
+    safe_gallery = html.escape(gallery_name)
+    safe_eyebrow = html.escape(eyebrow)
+    safe_headline = html.escape(headline)
+    safe_code = html.escape(order_code)
+    safe_order_status = html.escape(order_status)
+    safe_payment_method = html.escape(payment_method)
+    safe_payment_status = html.escape(payment_status)
+    safe_name = html.escape(customer_name)
+    safe_email = html.escape(customer_email)
+    safe_phone = html.escape(customer_phone)
+    safe_address = html.escape(shipping_address)
+    safe_subtotal = html.escape(subtotal_fmt)
+    safe_shipping = html.escape(shipping_fmt)
+    safe_total = html.escape(total_fmt)
+
+    html_items_rows = "".join(
+        f"<tr>"
+        f"<td style=\"padding:8px 0;border-bottom:1px solid rgba(244,239,230,0.08);font-size:14px;color:#f4efe6;\">"
+        f"{html.escape(str(it.get('title', 'Obra')))} "
+        f"<span style=\"color:#a69d8e;font-size:12px;\">({html.escape(str(it.get('dimensions', '')))})</span>"
+        f"</td>"
+        f"<td style=\"padding:8px 0;border-bottom:1px solid rgba(244,239,230,0.08);font-size:14px;color:#dfc088;text-align:right;white-space:nowrap;\">"
+        f"{html.escape(_fmt_mxn(it.get('price_mxn')))}"
+        f"</td>"
+        f"</tr>"
+        for it in items
+    )
+
+    notes_html = (
+        f"<div style=\"margin-top:8px;font-size:13px;color:#dfc088;\"><strong>Notas:</strong> {html.escape(notes)}</div>"
+        if notes
+        else ""
+    )
+
+    label_html = ""
+    if has_active_label:
+        safe_track = html.escape(tracking_number or "Generada")
+        safe_label_url = html.escape(label_url, quote=True)
+        label_html = (
+            f"<div style=\"margin-top:20px;padding:14px 16px;background:rgba(104,181,136,0.12);"
+            f"border:1px solid rgba(104,181,136,0.35);border-radius:10px;\">"
+            f"<div style=\"font-size:13px;color:#8ad6a7;margin-bottom:8px;\"><strong>Guía lista:</strong> {safe_track}</div>"
+            f"<a href=\"{safe_label_url}\" style=\"display:inline-block;padding:9px 16px;border-radius:999px;"
+            f"background:#c9a66b;color:#120f0b;font-size:13px;font-weight:600;text-decoration:none;\">Descargar guía PDF</a>"
+            f"</div>"
+        )
+    elif label_error:
+        label_html = (
+            f"<div style=\"margin-top:20px;padding:12px 14px;background:rgba(217,107,107,0.14);"
+            f"border:1px solid rgba(217,107,107,0.4);border-radius:10px;font-size:12.5px;color:#f4a3a3;\">"
+            f"<strong>Aviso Envia.com:</strong> {html.escape(label_error)}"
+            f"</div>"
+        )
+
+    panel_btn_html = ""
+    if base_url and base_url.lower().startswith(("http://", "https://")):
+        safe_base = html.escape(base_url.rstrip("/") + "/", quote=True)
+        panel_btn_html = (
+            f"<div style=\"margin-top:22px;text-align:center;\">"
+            f"<a href=\"{safe_base}\" style=\"display:inline-block;padding:11px 22px;border-radius:999px;"
+            f"border:1px solid #c9a66b;color:#dfc088;font-size:13px;font-weight:500;text-decoration:none;\">"
+            f"Abrir Panel de Gestión"
+            f"</a></div>"
+        )
+
+    badge_color = "#8ad6a7" if is_paid else "#c9a66b"
+    html_body = f"""<!doctype html>
+<html lang="es">
+<body style="margin:0;padding:24px;background:#0d0c0b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f4efe6;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background:#161412;border:1px solid rgba(201,166,107,0.35);border-radius:14px;overflow:hidden;">
+    <tr>
+      <td style="padding:24px 28px;border-bottom:1px solid rgba(244,239,230,0.08);">
+        <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:{badge_color};margin-bottom:6px;">{safe_eyebrow}</div>
+        <div style="font-family:Georgia,'Times New Roman',serif;font-size:25px;color:#f4efe6;margin-bottom:4px;">{safe_gallery}</div>
+        <div style="font-size:14px;color:#a69d8e;">{safe_headline}</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px 28px;">
+        <div style="font-size:13px;color:#a69d8e;margin-bottom:16px;">
+          <strong style="color:#dfc088;">Folio:</strong> {safe_code} &nbsp;·&nbsp;
+          <strong style="color:#f4efe6;">Estado:</strong> {safe_order_status}<br>
+          <strong style="color:#f4efe6;">Pago:</strong> {safe_payment_method} ({safe_payment_status})
+        </div>
+
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:14px;">
+          {html_items_rows}
+          <tr>
+            <td style="padding:8px 0 3px;font-size:13px;color:#a69d8e;">Subtotal</td>
+            <td style="padding:8px 0 3px;font-size:13px;color:#f4efe6;text-align:right;">{safe_subtotal}</td>
+          </tr>
+          <tr>
+            <td style="padding:3px 0;font-size:13px;color:#a69d8e;">Envío</td>
+            <td style="padding:3px 0;font-size:13px;color:#f4efe6;text-align:right;">{safe_shipping}</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 0 0;border-top:1px solid rgba(201,166,107,0.35);font-size:16px;font-weight:600;color:#f4efe6;">Total MXN</td>
+            <td style="padding:10px 0 0;border-top:1px solid rgba(201,166,107,0.35);font-size:16px;font-weight:600;color:#dfc088;text-align:right;">{safe_total}</td>
+          </tr>
+        </table>
+
+        <div style="margin-top:18px;padding:14px 16px;background:#0d0c0b;border:1px solid rgba(244,239,230,0.08);border-radius:10px;font-size:13px;line-height:1.55;color:#f4efe6;">
+          <div style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#c9a66b;margin-bottom:6px;">Datos del cliente</div>
+          <div><strong>{safe_name}</strong></div>
+          <div style="color:#a69d8e;">{safe_email} · {safe_phone}</div>
+          <div style="margin-top:4px;">{safe_address}</div>
+          {notes_html}
+        </div>
+
+        {label_html}
+        {panel_btn_html}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+    return subject, text_body, html_body
+
+
 def send_verification_email(
     to_email: str,
     full_name: str,
@@ -164,22 +386,26 @@ def send_verification_email(
     gallery_name: str = "Galán Galería Digital",
     expires_minutes: int = 15,
 ) -> None:
-    if not is_email_configured():
-        raise MailerError(
-            "El envío de correos no está configurado todavía (falta SMTP o RESEND_API_KEY en .env)."
-        )
-
     subject, text_body, html_body = _build_verification_content(
         full_name=full_name,
         code=code,
         gallery_name=gallery_name,
         expires_minutes=expires_minutes,
     )
+    _send_email(to_email, subject, text_body, html_body, gallery_name)
 
-    resend = _get_resend_config()
-    if resend["api_key"] and resend["from_email"]:
-        _send_via_resend(to_email, subject, text_body, html_body, resend)
-        return
 
-    smtp = _get_smtp_config()
-    _send_via_smtp(to_email, subject, text_body, html_body, smtp, gallery_name)
+def send_order_notification_email(
+    to_email: str,
+    order: dict,
+    gallery_name: str = "Galán Galería Digital",
+    base_url: str = "",
+    event: str = "created",
+) -> None:
+    subject, text_body, html_body = _build_order_notification_content(
+        order=order,
+        gallery_name=gallery_name,
+        base_url=base_url,
+        event=event,
+    )
+    _send_email(to_email, subject, text_body, html_body, gallery_name)

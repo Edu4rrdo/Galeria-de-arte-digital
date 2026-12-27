@@ -5,6 +5,7 @@ import hmac
 import os
 import re
 import secrets
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -39,7 +40,7 @@ from db import (
     unique_slug,
     utc_now,
 )
-from mailer import MailerError, is_email_configured, send_verification_email
+from mailer import MailerError, is_email_configured, send_order_notification_email, send_verification_email
 from scripts.build_thumbs import ensure_variants
 
 Image.MAX_IMAGE_PIXELS = 40_000_000
@@ -1399,6 +1400,66 @@ def _resolve_app_base_url() -> str:
     return request.url_root.rstrip("/")
 
 
+def _get_owner_notification_emails(conn) -> list[str]:
+    candidates: list[str] = []
+    rows = conn.execute(
+        "SELECT email FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id ASC"
+    ).fetchall()
+    for r in rows:
+        email = str(r["email"] or "").strip().lower()
+        if _clean_email(email):
+            candidates.append(email)
+
+    if not candidates:
+        for fallback in (
+            os.environ.get("OWNER_EMAIL", ""),
+            get_setting(conn, "contact_email", ""),
+        ):
+            email = str(fallback or "").strip().lower()
+            if _clean_email(email) and not email.endswith(".local"):
+                candidates.append(email)
+
+    seen: set[str] = set()
+    unique: list[str] = []
+    for email in candidates:
+        if email not in seen:
+            seen.add(email)
+            unique.append(email)
+    return unique
+
+
+def _notify_owner_order(conn, order_data: dict, event: str = "created") -> None:
+    if not is_email_configured() or not order_data:
+        return
+    recipients = _get_owner_notification_emails(conn)
+    if not recipients:
+        return
+    gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+    try:
+        base_url = _resolve_app_base_url()
+    except RuntimeError:
+        base_url = os.environ.get("APP_BASE_URL", "").strip().rstrip("/")
+    order_snapshot = dict(order_data)
+
+    def _send_job() -> None:
+        for to_email in recipients:
+            try:
+                send_order_notification_email(
+                    to_email=to_email,
+                    order=order_snapshot,
+                    gallery_name=gallery_name,
+                    base_url=base_url,
+                    event=event,
+                )
+            except (MailerError, Exception) as exc:
+                print(
+                    f"[AVISO CORREO PEDIDO] {order_snapshot.get('order_code')} -> {to_email}: {exc}"
+                )
+
+    t = threading.Thread(target=_send_job, daemon=True)
+    t.start()
+
+
 def _apply_mp_order_to_order(conn, mp_order_data: dict) -> tuple[dict | None, str]:
     """Aplica el estado real de una orden de Mercado Pago Orders API sobre el pedido y sus obras."""
     order_code = str(mp_order_data.get("external_reference") or "").strip()
@@ -1434,6 +1495,7 @@ def _apply_mp_order_to_order(conn, mp_order_data: dict) -> tuple[dict | None, st
         if abs(tx_amount - float(order["total_mxn"])) > 0.05:
             return None, f"Monto no coincide en orden {mp_order_id}: {tx_amount} vs {order['total_mxn']}"
 
+    prev_payment_status = str(order["payment_status"] or "").strip().lower()
     payment_status, order_status, artwork_status = map_mp_order_status(mp_status, mp_detail)
     # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
     if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
@@ -1477,7 +1539,10 @@ def _apply_mp_order_to_order(conn, mp_order_data: dict) -> tuple[dict | None, st
     conn.commit()
     _handle_mp_label_automation(conn, order["id"], payment_status)
     updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone()
-    return _serialize_order(conn, updated), "ok"
+    serialized = _serialize_order(conn, updated)
+    if payment_status == "aprobado" and prev_payment_status != "aprobado":
+        _notify_owner_order(conn, serialized, event="paid")
+    return serialized, "ok"
 
 
 def _generate_label_for_order(conn, order_id: int, mark_shipped: bool = True) -> tuple[dict, dict, bool]:
@@ -1685,6 +1750,7 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
         if abs(tx_amount - float(order["total_mxn"])) > 0.05:
             return None, f"Monto no coincide en pago {mp_payment_id}: {tx_amount} vs {order['total_mxn']}"
 
+    prev_payment_status = str(order["payment_status"] or "").strip().lower()
     payment_status, order_status, artwork_status = map_mp_status(mp_status)
     # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
     if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
@@ -1720,7 +1786,10 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
     conn.commit()
     _handle_mp_label_automation(conn, order["id"], payment_status)
     updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone()
-    return _serialize_order(conn, updated), "ok"
+    serialized = _serialize_order(conn, updated)
+    if payment_status == "aprobado" and prev_payment_status != "aprobado":
+        _notify_owner_order(conn, serialized, event="paid")
+    return serialized, "ok"
 
 
 @app.route("/api/shipping/zipcode/<postal_code>")
@@ -2024,7 +2093,9 @@ def create_order():
 
         conn.commit()
         order_row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-        payload = {"order": _serialize_order(conn, order_row)}
+        serialized = _serialize_order(conn, order_row)
+        _notify_owner_order(conn, serialized, event="created")
+        payload = {"order": serialized}
         if checkout_url:
             payload["checkout_url"] = checkout_url
         return jsonify(payload), 201
