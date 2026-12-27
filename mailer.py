@@ -383,7 +383,7 @@ def send_verification_email(
     to_email: str,
     full_name: str,
     code: str,
-    gallery_name: str = "Galán Galería Digital",
+    gallery_name: str = "Galería Galán",
     expires_minutes: int = 15,
 ) -> None:
     subject, text_body, html_body = _build_verification_content(
@@ -454,7 +454,7 @@ def send_password_reset_email(
     to_email: str,
     full_name: str,
     code: str,
-    gallery_name: str = "Galán Galería Digital",
+    gallery_name: str = "Galería Galán",
     expires_minutes: int = 15,
 ) -> None:
     subject, text_body, html_body = _build_otp_content(
@@ -474,7 +474,7 @@ def send_email_change_code(
     to_email: str,
     full_name: str,
     code: str,
-    gallery_name: str = "Galán Galería Digital",
+    gallery_name: str = "Galería Galán",
     expires_minutes: int = 15,
 ) -> None:
     subject, text_body, html_body = _build_otp_content(
@@ -493,7 +493,7 @@ def send_email_change_code(
 def send_order_notification_email(
     to_email: str,
     order: dict,
-    gallery_name: str = "Galán Galería Digital",
+    gallery_name: str = "Galería Galán",
     base_url: str = "",
     event: str = "created",
 ) -> None:

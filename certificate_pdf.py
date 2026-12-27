@@ -183,7 +183,7 @@ def _draw_header(
     right_x = PAGE_W - 50
     top_y = PAGE_H - 54
 
-    gallery_name = _pdf_safe(settings.get("gallery_name") or "Galán Galería Digital")
+    gallery_name = _pdf_safe(settings.get("gallery_name") or "Galería Galán")
     location = _pdf_safe(settings.get("artist_location") or "Veracruz, México")
 
     # Emblema G
@@ -408,7 +408,7 @@ def build_artwork_certificate_pdf(
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter, pageCompression=1)
 
-    gallery_name = _pdf_safe(settings.get("gallery_name") or "Galán Galería Digital")
+    gallery_name = _pdf_safe(settings.get("gallery_name") or "Galería Galán")
     director_name = _pdf_safe(settings.get("artist_name") or "Humberto Batista Galán")
     contact_email = _pdf_safe(settings.get("contact_email") or "")
     artist = _pdf_safe(artwork.get("artist") or director_name)

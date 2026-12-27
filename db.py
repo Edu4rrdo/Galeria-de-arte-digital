@@ -1,4 +1,4 @@
-"""Capa de datos SQLite para Galán Galería Digital."""
+"""Capa de datos SQLite para Galería Galán."""
 
 import os
 import re
@@ -15,7 +15,7 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "gallery.db")
 
 DEFAULT_SETTINGS = {
-    "gallery_name": "Galán Galería Digital",
+    "gallery_name": "Galería Galán",
     "gallery_tagline": "Cuadros Originales, Pinturas al Óleo y Colección en Línea",
     "require_login": "false",
     "require_email_verification": "false",

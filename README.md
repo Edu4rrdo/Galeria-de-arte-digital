@@ -1,4 +1,4 @@
-# Galán Arte Digital — Galería Virtual y E-Commerce
+# Galería Galán — Galería Virtual y E-Commerce
 
 Plantilla inicial de galería de arte virtual inmersiva con tienda en línea integrada, control de acceso por roles (**Administrador**, **Dueño de la Galería** y **Coleccionista / Cliente**) y panel de gestión de obras, precios y pedidos.
 

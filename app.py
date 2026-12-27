@@ -1,4 +1,4 @@
-"""Aplicación Flask para Galán Galería Digital — Galería Virtual y E-Commerce."""
+"""Aplicación Flask para Galería Galán — Galería Virtual y E-Commerce."""
 
 import hashlib
 import hmac
@@ -790,7 +790,7 @@ def _clean_social_url(value: str) -> str:
 
 
 def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
-    gallery_name = settings.get("gallery_name", "Galán Galería Digital")
+    gallery_name = settings.get("gallery_name", "Galería Galán")
     artist_name = settings.get("artist_name", ARTIST_DEFAULT)
     same_as = [
         u for u in (
@@ -819,7 +819,7 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
     gallery_node = {
         "@type": "ArtGallery",
         "name": gallery_name,
-        "alternateName": "Galería Galán",
+        "alternateName": "Galán Arte",
         "url": f"{base_url}/",
         "image": f"{base_url}/media/og-cover",
         "logo": f"{base_url}/static/apple-touch-icon.png",
@@ -844,7 +844,7 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
             {
                 "@type": "WebSite",
                 "name": gallery_name,
-                "alternateName": "Galería Galán",
+                "alternateName": "Galán Arte",
                 "url": f"{base_url}/",
                 "inLanguage": "es-MX",
             },
@@ -909,7 +909,7 @@ def artwork_page(slug: str):
     finally:
         conn.close()
 
-    gallery_name = settings.get("gallery_name", "Galán Galería Digital")
+    gallery_name = settings.get("gallery_name", "Galería Galán")
     artist_name = art["artist"] or settings.get("artist_name", ARTIST_DEFAULT)
     art_desc = (
         f"Cuadro original '{art['title']}' ({art['dimensions']}, {art['technique']}) por {artist_name}. "
@@ -1177,7 +1177,7 @@ def auth_login():
 
             pending_secret = generate_totp_secret()
             session["pending_2fa_secret"] = pending_secret
-            gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+            gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
             uri = build_otpauth_uri(pending_secret, row["email"], issuer=gallery_name)
             qr_data_uri = build_qr_data_uri(uri)
             return jsonify({
@@ -1400,7 +1400,7 @@ def auth_register():
         pw_hash = generate_password_hash(password, method="scrypt")
         now_str = _fmt_utc(now_dt)
         expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
-        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+        gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
 
         conn.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
         cur = conn.execute(
@@ -1570,7 +1570,7 @@ def auth_register_resend():
         code_hash = _hash_otp(email, code)
         now_str = _fmt_utc(now_dt)
         expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
-        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+        gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
 
         try:
             send_verification_email(
@@ -1660,7 +1660,7 @@ def password_reset_request():
         code_hash = _hash_otp(f"reset:{user['id']}", code)
         now_str = _fmt_utc(now_dt)
         expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
-        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+        gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
 
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
         cur = conn.execute(
@@ -1875,7 +1875,7 @@ def account_email_request():
         code_hash = _hash_otp(f"emailchg:{user_row['id']}:{new_email}", code)
         now_str = _fmt_utc(now_dt)
         expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
-        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+        gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
 
         conn.execute("DELETE FROM email_change_requests WHERE user_id = ?", (user_row["id"],))
         cur = conn.execute(
@@ -2066,7 +2066,7 @@ def account_2fa_setup():
             return jsonify({"error": "La verificación en 2 pasos ya está activa en tu cuenta."}), 409
         secret = generate_totp_secret()
         session["account_2fa_secret"] = secret
-        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+        gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
         uri = build_otpauth_uri(secret, user["email"], issuer=gallery_name)
         return jsonify({
             "qr_data_uri": build_qr_data_uri(uri),
@@ -2470,7 +2470,7 @@ def _notify_owner_order(conn, order_data: dict, event: str = "created") -> None:
     recipients = _get_owner_notification_emails(conn)
     if not recipients:
         return
-    gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+    gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
     try:
         base_url = _resolve_app_base_url()
     except RuntimeError:

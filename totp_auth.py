@@ -71,7 +71,7 @@ def verify_totp(
 def build_otpauth_uri(
     secret: str,
     account_name: str,
-    issuer: str = "Galán Galería Digital",
+    issuer: str = "Galería Galán",
 ) -> str:
     label = f"{quote(issuer)}:{quote(account_name)}"
     return (

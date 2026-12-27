@@ -5,7 +5,7 @@
 
   const state = {
     config: {
-      gallery_name: "Galán Galería Digital",
+      gallery_name: "Galería Galán",
       gallery_tagline: "Cuadros Originales, Pinturas al Óleo y Colección en Línea",
       require_login: false,
       shipping_flat_mxn: 0,
@@ -271,15 +271,14 @@
   }
 
   function applyBranding() {
-    const name = state.config.gallery_name || "Galán Galería Digital";
+    const name = state.config.gallery_name || "Galería Galán";
     const artistName = state.config.artist?.name || "Humberto Batista Galán";
     if (!(document.body.dataset.initialSlug || "").trim()) {
       document.title = `${name} | Cuadros Originales y Pinturas al Óleo — ${artistName}`;
     }
     document.getElementById("auth-gallery-name").textContent = name;
     document.getElementById("auth-gallery-tagline").textContent = state.config.gallery_tagline || "";
-    const shortName = name.split(" ")[0] || "Galán";
-    document.getElementById("nav-gallery-name").textContent = shortName;
+    document.getElementById("nav-gallery-name").textContent = name;
     fillCategorySelects();
     renderArtistIntro();
     renderSocialLinks();
@@ -312,7 +311,7 @@
 
     const footerBrand = document.getElementById("footer-brand");
     const footerArtist = document.getElementById("footer-artist");
-    if (footerBrand) footerBrand.textContent = state.config.gallery_name || "Galán Galería Digital";
+    if (footerBrand) footerBrand.textContent = state.config.gallery_name || "Galería Galán";
     if (footerArtist) {
       footerArtist.textContent = `Colección curada por ${state.config.artist?.name || "Humberto Batista Galán"}`;
     }
