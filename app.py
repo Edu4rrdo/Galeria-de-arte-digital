@@ -388,8 +388,13 @@ def _serialize_artwork(row, favorite_ids=None, include_folio: bool = False) -> d
     keys = row.keys()
     slug = (row["slug"] if "slug" in keys else "") or ""
     if slug:
-        thumb_url = f"/media/obra/{slug}/thumb"
-        detail_url = f"/media/obra/{slug}/detail"
+        media_path = _resolve_media_path(row["image_source"], row["image_filename"])
+        if media_path is not None:
+            ver = str(int(os.path.getmtime(media_path)))
+        else:
+            ver = re.sub(r"\D+", "", str(row["updated_at"] or "")) or "1"
+        thumb_url = f"/media/obra/{slug}/thumb?v={ver}"
+        detail_url = f"/media/obra/{slug}/detail?v={ver}"
         image_url = detail_url
     else:
         image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
