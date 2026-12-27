@@ -2,6 +2,7 @@
 
 import io
 import os
+import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -53,6 +54,13 @@ def _pdf_safe(text: str) -> str:
     )
     raw = " ".join(raw.split())
     return raw.encode("cp1252", errors="ignore").decode("cp1252")
+
+
+def _normalize_person_name(value: str) -> str:
+    """Normaliza nombres para comparación insensible a mayúsculas, acentos y espacios."""
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return " ".join(text.lower().split())
 
 
 def _format_spanish_date(dt: datetime | None = None) -> str:
@@ -479,38 +487,63 @@ def build_artwork_certificate_pdf(
     c.setFont("Helvetica", 6.8)
     c.drawCentredString(PAGE_W / 2, 39, footer_line)
 
-    # Firma 1: Artista
+    # Firmas: una sola si artista y dirección son la misma persona; dos si son distintos
     sig_line_y = 92
-    sig1_x1, sig1_x2 = 54, 210
-    sig1_cx = (sig1_x1 + sig1_x2) / 2
-    c.setStrokeColor(COLOR_INK)
-    c.setLineWidth(0.75)
-    c.line(sig1_x1, sig_line_y, sig1_x2, sig_line_y)
-    c.setFillColor(COLOR_INK)
-    c.setFont("Helvetica-Bold", 8.2)
-    c.drawCentredString(sig1_cx, sig_line_y - 11, _truncate_lines(artist, "Helvetica-Bold", 8.2, 152, 1)[0])
-    c.setFillColor(COLOR_MUTED)
-    c.setFont("Helvetica", 7.1)
-    c.drawCentredString(sig1_cx, sig_line_y - 21, "Firma del Artista")
+    same_person = bool(artist) and (
+        _normalize_person_name(artist) == _normalize_person_name(director_name)
+    )
+    if same_person:
+        sig_x1, sig_x2 = 110, 340
+        sig_cx = (sig_x1 + sig_x2) / 2
+        c.setStrokeColor(COLOR_INK)
+        c.setLineWidth(0.75)
+        c.line(sig_x1, sig_line_y, sig_x2, sig_line_y)
+        c.setFillColor(COLOR_INK)
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawCentredString(
+            sig_cx, sig_line_y - 11, _truncate_lines(artist, "Helvetica-Bold", 8.5, 224, 1)[0]
+        )
+        c.setFillColor(COLOR_MUTED)
+        c.setFont("Helvetica", 7.2)
+        c.drawCentredString(
+            sig_cx,
+            sig_line_y - 21,
+            _truncate_lines(f"Artista y Dirección · {gallery_name}", "Helvetica", 7.2, 224, 1)[0],
+        )
+    else:
+        # Firma 1: Artista
+        sig1_x1, sig1_x2 = 54, 210
+        sig1_cx = (sig1_x1 + sig1_x2) / 2
+        c.setStrokeColor(COLOR_INK)
+        c.setLineWidth(0.75)
+        c.line(sig1_x1, sig_line_y, sig1_x2, sig_line_y)
+        c.setFillColor(COLOR_INK)
+        c.setFont("Helvetica-Bold", 8.2)
+        c.drawCentredString(
+            sig1_cx, sig_line_y - 11, _truncate_lines(artist, "Helvetica-Bold", 8.2, 152, 1)[0]
+        )
+        c.setFillColor(COLOR_MUTED)
+        c.setFont("Helvetica", 7.1)
+        c.drawCentredString(sig1_cx, sig_line_y - 21, "Firma del Artista")
 
-    # Firma 2: Dirección de galería
-    sig2_x1, sig2_x2 = 236, 404
-    sig2_cx = (sig2_x1 + sig2_x2) / 2
-    c.setStrokeColor(COLOR_INK)
-    c.setLineWidth(0.75)
-    c.line(sig2_x1, sig_line_y, sig2_x2, sig_line_y)
-    c.setFillColor(COLOR_INK)
-    c.setFont("Helvetica-Bold", 8.2)
-    c.drawCentredString(
-        sig2_cx, sig_line_y - 11, _truncate_lines(director_name, "Helvetica-Bold", 8.2, 164, 1)[0]
-    )
-    c.setFillColor(COLOR_MUTED)
-    c.setFont("Helvetica", 7.1)
-    c.drawCentredString(
-        sig2_cx,
-        sig_line_y - 21,
-        _truncate_lines(f"Dirección · {gallery_name}", "Helvetica", 7.1, 164, 1)[0],
-    )
+        # Firma 2: Dirección de galería
+        sig2_x1, sig2_x2 = 236, 404
+        sig2_cx = (sig2_x1 + sig2_x2) / 2
+        c.setStrokeColor(COLOR_INK)
+        c.setLineWidth(0.75)
+        c.line(sig2_x1, sig_line_y, sig2_x2, sig_line_y)
+        c.setFillColor(COLOR_INK)
+        c.setFont("Helvetica-Bold", 8.2)
+        c.drawCentredString(
+            sig2_cx, sig_line_y - 11, _truncate_lines(director_name, "Helvetica-Bold", 8.2, 164, 1)[0]
+        )
+        c.setFillColor(COLOR_MUTED)
+        c.setFont("Helvetica", 7.1)
+        c.drawCentredString(
+            sig2_cx,
+            sig_line_y - 21,
+            _truncate_lines(f"Dirección · {gallery_name}", "Helvetica", 7.1, 164, 1)[0],
+        )
 
     # QR de verificación en línea
     if public_url:
