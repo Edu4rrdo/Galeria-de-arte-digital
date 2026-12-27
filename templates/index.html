@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=9">
+  <link rel="stylesheet" href="/static/css/styles.css?v=10">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -177,7 +177,8 @@
             <blockquote id="artist-quote" class="artist-quote">
               “Cada lienzo busca detener un instante de luz, emoción y color para habitar contigo.”
             </blockquote>
-            <p id="artist-bio" class="artist-bio"></p>
+            <p id="artist-bio" class="artist-bio is-clamped"></p>
+            <button type="button" id="artist-bio-toggle" class="bio-toggle-btn hidden">Leer biografía completa</button>
             <div class="artist-stats-line" id="artist-stats-line">
               <span><strong id="artist-work-count">31</strong> obras en colección</span>
               <span>Certificado de autenticidad incluido</span>
@@ -965,6 +966,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=13"></script>
+  <script src="/static/js/app.js?v=14"></script>
 </body>
 </html>

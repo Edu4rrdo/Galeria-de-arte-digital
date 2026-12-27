@@ -169,6 +169,8 @@
         if (initSlug) {
           const matched = state.artworks.find((a) => a.slug === initSlug);
           if (matched) openArtworkDetail(matched.id);
+        } else if (!window.location.hash && window.scrollY > 0) {
+          window.scrollTo({ top: 0, behavior: "auto" });
         }
       }
     } else {
@@ -318,6 +320,13 @@
     const bioEl = document.getElementById("artist-bio");
     bioEl.textContent = artist.bio || "";
     bioEl.classList.toggle("hidden", !artist.bio);
+    const bioToggle = document.getElementById("artist-bio-toggle");
+    if (bioToggle) {
+      const longBio = (artist.bio || "").trim().length > 140;
+      bioToggle.classList.toggle("hidden", !longBio);
+      bioEl.classList.toggle("is-clamped", longBio && bioToggle.dataset.expanded !== "1");
+      bioToggle.textContent = bioToggle.dataset.expanded === "1" ? "Mostrar menos" : "Leer biografía completa";
+    }
 
     const imgEl = document.getElementById("artist-photo-img");
     const phEl = document.getElementById("artist-photo-placeholder");
@@ -586,13 +595,11 @@
     if (viewName === "catalog") renderCatalog();
     if (viewName === "orders") loadMyOrders();
     if (viewName === "addresses") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
       const banner = document.getElementById("addresses-cart-banner");
       if (banner) banner.classList.toggle("hidden", !state.selectingAddressForCart);
       loadAddresses().then(renderAddressesView).catch(() => {});
     }
     if (viewName === "cart") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
       document.getElementById("cart-success").classList.add("hidden");
       document.getElementById("cart-success-mp-btn").classList.add("hidden");
       document.getElementById("checkout-error").classList.add("hidden");
@@ -606,6 +613,9 @@
       }).catch(() => {});
     }
     if (viewName === "manage") loadManageView();
+    if (typeof window.scrollTo === "function" && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   }
 
   // ---- Data Loading ----
@@ -707,8 +717,9 @@
       .join("");
 
     const activeThumb = strip.querySelector(".thumb-item.active");
-    if (activeThumb) {
-      activeThumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    if (activeThumb && typeof strip.scrollTo === "function") {
+      const targetLeft = activeThumb.offsetLeft - (strip.clientWidth - activeThumb.clientWidth) / 2;
+      strip.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
     }
   }
 
@@ -2593,6 +2604,42 @@
     document.getElementById("scroll-to-room-btn").addEventListener("click", () => {
       document.getElementById("virtual-room-anchor").scrollIntoView({ behavior: "smooth", block: "start" });
     });
+    const bioToggleBtn = document.getElementById("artist-bio-toggle");
+    if (bioToggleBtn) {
+      bioToggleBtn.addEventListener("click", () => {
+        const bioEl = document.getElementById("artist-bio");
+        const expanded = bioToggleBtn.dataset.expanded === "1";
+        bioToggleBtn.dataset.expanded = expanded ? "0" : "1";
+        bioEl.classList.toggle("is-clamped", expanded);
+        bioToggleBtn.textContent = expanded ? "Leer biografía completa" : "Mostrar menos";
+      });
+    }
+    const virtualRoomEl = document.getElementById("virtual-room");
+    if (virtualRoomEl) {
+      let touchStartX = 0;
+      let touchStartY = 0;
+      virtualRoomEl.addEventListener(
+        "touchstart",
+        (e) => {
+          if (!e.touches || !e.touches[0]) return;
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+        },
+        { passive: true }
+      );
+      virtualRoomEl.addEventListener(
+        "touchend",
+        (e) => {
+          if (!e.changedTouches || !e.changedTouches[0]) return;
+          const dx = e.changedTouches[0].clientX - touchStartX;
+          const dy = e.changedTouches[0].clientY - touchStartY;
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            stepRoom(dx < 0 ? 1 : -1);
+          }
+        },
+        { passive: true }
+      );
+    }
     document.getElementById("upload-artist-photo-btn").addEventListener("click", async () => {
       const inp = document.getElementById("set-artist-photo-input");
       if (!inp.files || !inp.files[0]) {

@@ -789,6 +789,19 @@ select optgroup {
   white-space: pre-line;
 }
 
+.bio-toggle-btn {
+  display: none;
+  margin: -10px 0 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--gold-bright);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .artist-stats-line {
   display: flex;
   flex-wrap: wrap;
@@ -2914,42 +2927,343 @@ select optgroup {
 
 @media (max-width: 720px) {
   .app-shell {
-    padding-top: 108px;
+    padding-top: 94px;
   }
   .topbar {
     height: auto;
     flex-wrap: wrap;
-    padding: 12px 16px;
+    padding: 8px 12px 6px;
+    gap: 8px;
   }
-  .gallery-toolbar {
-    scroll-margin-top: 120px;
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    font-size: 17px;
+  }
+  .brand-text strong {
+    font-size: 16px;
+  }
+  .brand-text small {
+    font-size: 8.5px;
+    letter-spacing: 0.14em;
+  }
+  .topbar-right {
+    gap: 6px;
+  }
+  .topbar-right .icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .user-pill {
+    display: none !important;
   }
   .topbar-nav {
     order: 3;
     width: 100%;
     overflow-x: auto;
-    padding-bottom: 4px;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .topbar-nav::-webkit-scrollbar,
+  .room-tabs::-webkit-scrollbar,
+  .thumb-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .nav-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 6px 11px;
+    font-size: 12px;
   }
   .main-content {
-    padding: 16px 14px 48px;
+    padding: 12px 12px 40px;
+  }
+
+  /* ---- Hero móvil limpio y enfocado ---- */
+  .artist-intro {
+    padding: 20px 16px;
+    gap: 14px;
+    margin-bottom: 16px;
+    border-radius: 14px;
+  }
+  .artist-portrait-frame {
+    max-width: 152px;
+    aspect-ratio: 1 / 1;
+    border-radius: 50%;
+    padding: 5px;
+  }
+  .artist-portrait-frame img {
+    border-radius: 50%;
+    object-position: center top;
+  }
+  .artist-monogram-lg {
+    width: 68px;
+    height: 68px;
+    font-size: 36px;
+  }
+  .artist-name {
+    font-size: 28px;
+    margin-bottom: 4px;
+  }
+  .artist-subline {
+    font-size: 12px;
+    margin-bottom: 12px;
+  }
+  .artist-quote {
+    font-size: 16px;
+    line-height: 1.38;
+    margin-bottom: 12px;
+    padding: 8px 0;
+  }
+  .artist-bio {
+    font-size: 13px;
+    line-height: 1.55;
+    margin-bottom: 12px;
+  }
+  .artist-bio.is-clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .bio-toggle-btn {
+    display: inline-block;
+    margin: -6px 0 14px;
+  }
+  .artist-stats-line {
+    display: none;
+  }
+  .artist-actions {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .artist-actions .btn {
+    width: 100%;
+    padding: 11px 16px;
+  }
+  .artist-social-row {
+    margin-top: 12px;
+    gap: 8px;
+  }
+  .artist-social-label {
+    font-size: 11px;
+  }
+  .social-pill {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  /* ---- Salas temáticas en 1 sola fila deslizable ---- */
+  .gallery-toolbar {
+    scroll-margin-top: 102px;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .room-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .room-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+  .wall-picker {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 7px;
+  }
+  .wall-swatch {
+    width: 21px;
+    height: 21px;
+  }
+
+  /* ---- Sala Virtual móvil sin ruido visual ---- */
+  .virtual-room {
+    min-height: auto;
+    padding: 16px 12px 18px;
+    border-radius: 14px;
+  }
+  .room-ceiling-track,
+  .room-floor,
+  .exhibit-shadow,
+  .room-hint {
+    display: none;
+  }
+  .room-stage {
+    gap: 14px;
+  }
+  .exhibit-frame {
+    padding: 8px;
+  }
+  .exhibit-frame img {
+    max-height: 290px;
+  }
+  .room-arrow {
+    top: 145px;
+    width: 34px;
+    height: 34px;
+    background: rgba(16, 14, 12, 0.84);
+  }
+  .room-arrow svg {
+    width: 18px;
+    height: 18px;
+  }
+  .room-arrow-prev { left: 8px; }
+  .room-arrow-next { right: 8px; }
+  .exhibit-plaque {
+    padding: 16px 14px;
+  }
+  .plaque-top {
+    margin-bottom: 8px;
+  }
+  .plaque-title {
+    font-size: 23px;
+    margin-bottom: 5px;
+  }
+  .plaque-meta {
+    font-size: 11.5px;
+    margin-bottom: 8px;
+  }
+  .plaque-desc {
+    font-size: 12.5px;
+    line-height: 1.5;
+    margin-bottom: 12px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .plaque-price-row {
+    margin-bottom: 12px;
+  }
+  .plaque-price {
+    font-size: 24px;
+  }
+  .plaque-actions {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .plaque-actions .btn {
+    padding: 9px 10px;
+    font-size: 12px;
+  }
+  .thumb-strip {
+    padding: 10px 2px 4px;
+    gap: 7px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .thumb-item {
+    width: 58px;
+    height: 46px;
+    padding: 2px;
+  }
+
+  /* ---- Catálogo móvil directo a obras ---- */
+  .catalog-hero {
+    display: none;
+  }
+  .catalog-controls {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .search-box {
+    grid-column: 1 / -1;
+  }
+  .catalog-controls select {
+    padding: 8px 10px;
+    font-size: 12.5px;
+  }
+  .catalog-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .art-card-body {
+    padding: 14px;
+  }
+  .art-card-title {
+    font-size: 21px;
+  }
+  .art-card-meta {
+    margin-bottom: 10px;
+  }
+
+  /* ---- Modales, Carrito, Direcciones y Toasts ---- */
+  .section-header {
+    margin-bottom: 14px;
+    gap: 10px;
+  }
+  .section-header h2 {
+    font-size: 26px;
+  }
+  .cart-section-card,
+  .cart-summary-card {
+    padding: 16px 14px;
+  }
+  .cart-section-title {
+    font-size: 21px;
+    margin-bottom: 10px;
+  }
+  .addresses-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .modal {
+    padding: 10px;
+  }
+  .modal-panel {
+    padding: 18px 14px;
+    max-height: 92dvh;
+    border-radius: 14px;
+  }
+  .detail-original-wrap,
+  .zoom-stage {
+    min-height: 230px;
+    max-height: 330px;
+  }
+  .zoom-stage img {
+    max-height: 310px;
+  }
+  .zoom-hint {
+    display: none;
+  }
+  .auth-card {
+    padding: 24px 18px;
   }
   .site-footer {
-    padding: 20px 14px;
+    padding: 18px 14px;
   }
   .site-footer-inner {
     flex-direction: column;
     text-align: center;
   }
-  .catalog-controls,
-  .field-row,
-  .plaque-actions {
+  .field-row {
     grid-template-columns: 1fr;
-  }
-  .user-name {
-    display: none;
   }
   .artist-upload-row {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: 14px;
+  }
+  .toast {
+    width: 100%;
+    text-align: center;
+    font-size: 12.5px;
   }
 }
