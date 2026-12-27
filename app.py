@@ -1,4 +1,4 @@
-"""Aplicación Flask para Galán Arte Digital — Galería Virtual y E-Commerce."""
+"""Aplicación Flask para Galán Galería Digital — Galería Virtual y E-Commerce."""
 
 import hashlib
 import hmac
@@ -10,10 +10,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import quote
+from xml.sax.saxutils import escape as xml_escape
 
 from dotenv import load_dotenv
 from flask import (
     Flask,
+    Response,
     jsonify,
     render_template,
     request,
@@ -531,30 +533,92 @@ def handle_500(err):
     return "Error interno del servidor.", 500
 
 
+def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
+    gallery_name = settings.get("gallery_name", "Galán Galería Digital")
+    artist_name = settings.get("artist_name", ARTIST_DEFAULT)
+    meta_desc = (
+        f"Compra cuadros originales pintados a mano por {artist_name} en {gallery_name}. "
+        f"Óleo, acrílico y técnica mixta desde Veracruz con certificado de autenticidad y envío asegurado a todo México."
+    )
+    keywords = (
+        f"{gallery_name}, {artist_name}, cuadros originales México, pinturas al óleo en venta, "
+        f"galería de arte virtual, comprar cuadros originales Veracruz, arte original certificado"
+    )
+    rows = conn.execute(
+        "SELECT slug, title, price_mxn, status FROM artworks "
+        "WHERE slug != '' AND status IN ('disponible', 'exhibicion') "
+        "ORDER BY featured DESC, display_order ASC, id ASC LIMIT 24"
+    ).fetchall()
+    jsonld = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "ArtGallery",
+                "name": gallery_name,
+                "alternateName": "Galería Galán",
+                "url": f"{base_url}/",
+                "image": f"{base_url}/media/og-cover",
+                "logo": f"{base_url}/static/apple-touch-icon.png",
+                "description": meta_desc,
+                "priceRange": "$$",
+                "founder": {
+                    "@type": "Person",
+                    "name": artist_name,
+                },
+                "address": {
+                    "@type": "PostalAddress",
+                    "addressLocality": settings.get("origin_city", "Boca del Río"),
+                    "addressRegion": "Veracruz",
+                    "postalCode": settings.get("origin_postal_code", "94290"),
+                    "addressCountry": "MX",
+                },
+            },
+            {
+                "@type": "WebSite",
+                "name": gallery_name,
+                "alternateName": "Galería Galán",
+                "url": f"{base_url}/",
+                "inLanguage": "es-MX",
+            },
+            {
+                "@type": "ItemList",
+                "name": f"Colección de {artist_name}",
+                "itemListElement": [
+                    {
+                        "@type": "ListItem",
+                        "position": idx,
+                        "url": f"{base_url}/obra/{r['slug']}",
+                        "name": r["title"],
+                    }
+                    for idx, r in enumerate(rows, start=1)
+                ],
+            },
+        ],
+    }
+    return {
+        "seo_title": f"{gallery_name} | Cuadros Originales y Pinturas al Óleo — {artist_name}",
+        "seo_description": meta_desc,
+        "seo_keywords": keywords,
+        "seo_author": artist_name,
+        "seo_site_name": gallery_name,
+        "seo_og_type": "website",
+        "seo_canonical": f"{base_url}/",
+        "seo_og_image": f"{base_url}/media/og-cover",
+        "seo_jsonld": jsonld,
+        "initial_artwork_slug": "",
+    }
+
+
 @app.route("/")
 def index():
     conn = get_conn()
     try:
         settings = get_settings(conn)
+        base_url = _resolve_app_base_url()
+        ctx = _build_home_seo(conn, settings, base_url)
     finally:
         conn.close()
-    base_url = _resolve_app_base_url()
-    gallery_name = settings.get("gallery_name", "Galán Arte Digital")
-    tagline = settings.get("gallery_tagline", "Galería Virtual & Colección Privada")
-    artist_name = settings.get("artist_name", ARTIST_DEFAULT)
-    meta_desc = (
-        f"Explora la colección virtual de obras originales de {artist_name}. "
-        f"{tagline} con certificado de autenticidad y envío asegurado en México."
-    )
-    return render_template(
-        "index.html",
-        seo_title=f"{gallery_name} — Galería Virtual y Colección",
-        seo_description=meta_desc,
-        seo_site_name=gallery_name,
-        seo_canonical=f"{base_url}/",
-        seo_og_image=f"{base_url}/media/og-cover",
-        initial_artwork_slug="",
-    )
+    return render_template("index.html", **ctx)
 
 
 @app.route("/obra/<slug>")
@@ -566,42 +630,141 @@ def artwork_page(slug: str):
         art = None
         if not require_login or _current_user(conn) is not None:
             art = conn.execute(
-                "SELECT slug, title, dimensions, technique, description FROM artworks WHERE slug = ?",
+                "SELECT slug, title, artist, dimensions, technique, category, description, price_mxn, status "
+                "FROM artworks WHERE slug = ?",
                 (slug,),
             ).fetchone()
+        base_url = _resolve_app_base_url()
+        if art is None:
+            ctx = _build_home_seo(conn, settings, base_url)
+            return render_template("index.html", **ctx)
     finally:
         conn.close()
 
-    base_url = _resolve_app_base_url()
-    gallery_name = settings.get("gallery_name", "Galán Arte Digital")
-    tagline = settings.get("gallery_tagline", "Galería Virtual & Colección Privada")
-    artist_name = settings.get("artist_name", ARTIST_DEFAULT)
+    gallery_name = settings.get("gallery_name", "Galán Galería Digital")
+    artist_name = art["artist"] or settings.get("artist_name", ARTIST_DEFAULT)
+    art_desc = (
+        f"Cuadro original '{art['title']}' ({art['dimensions']}, {art['technique']}) por {artist_name}. "
+        f"{art['description']} Envío asegurado en México."
+    )[:240]
+    art_url = f"{base_url}/obra/{art['slug']}"
+    art_img = f"{base_url}/media/og-obra/{art['slug']}"
+    keywords = (
+        f"{art['title']}, {artist_name}, {art['category']}, {art['technique']}, "
+        f"cuadro original, {gallery_name}"
+    )
 
-    if art is None:
-        meta_desc = (
-            f"Explora la colección virtual de obras originales de {artist_name}. "
-            f"{tagline} con certificado de autenticidad y envío asegurado en México."
-        )
-        return render_template(
-            "index.html",
-            seo_title=f"{gallery_name} — Galería Virtual y Colección",
-            seo_description=meta_desc,
-            seo_site_name=gallery_name,
-            seo_canonical=f"{base_url}/",
-            seo_og_image=f"{base_url}/media/og-cover",
-            initial_artwork_slug="",
-        )
+    jsonld = {
+        "@context": "https://schema.org",
+        "@type": ["VisualArtwork", "Product"],
+        "name": art["title"],
+        "description": art["description"] or art_desc,
+        "image": art_img,
+        "url": art_url,
+        "artMedium": art["technique"],
+        "genre": art["category"],
+        "size": art["dimensions"],
+        "creator": {
+            "@type": "Person",
+            "name": artist_name,
+        },
+        "brand": {
+            "@type": "Brand",
+            "name": gallery_name,
+        },
+    }
+    if art["status"] != "exhibicion":
+        jsonld["offers"] = {
+            "@type": "Offer",
+            "url": art_url,
+            "priceCurrency": "MXN",
+            "price": f"{float(art['price_mxn']):.2f}",
+            "availability": (
+                "https://schema.org/InStock"
+                if art["status"] == "disponible"
+                else "https://schema.org/SoldOut"
+            ),
+        }
 
-    art_desc = f"{art['dimensions']} · {art['technique']}. {art['description']}"
     return render_template(
         "index.html",
-        seo_title=f"{art['title']} — {gallery_name}",
-        seo_description=art_desc[:240],
+        seo_title=f"{art['title']} — Cuadro Original de {artist_name} | {gallery_name}",
+        seo_description=art_desc,
+        seo_keywords=keywords,
+        seo_author=artist_name,
         seo_site_name=gallery_name,
-        seo_canonical=f"{base_url}/obra/{art['slug']}",
-        seo_og_image=f"{base_url}/media/og-obra/{art['slug']}",
+        seo_og_type="product",
+        seo_canonical=art_url,
+        seo_og_image=art_img,
+        seo_jsonld=jsonld,
         initial_artwork_slug=art["slug"],
     )
+
+
+@app.route("/robots.txt")
+def robots_txt():
+    base_url = _resolve_app_base_url()
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Allow: /obra/\n"
+        "Disallow: /api/\n"
+        "Disallow: /media/img/\n"
+        "Disallow: /media/uploads/\n\n"
+        f"Sitemap: {base_url}/sitemap.xml\n"
+    )
+    return Response(body, mimetype="text/plain; charset=utf-8")
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    base_url = _resolve_app_base_url()
+    conn = get_conn()
+    try:
+        require_login = get_setting(conn, "require_login", "false") == "true"
+        rows = []
+        if not require_login:
+            rows = conn.execute(
+                "SELECT slug, title, updated_at FROM artworks WHERE slug != '' "
+                "ORDER BY featured DESC, display_order ASC, id ASC"
+            ).fetchall()
+    finally:
+        conn.close()
+
+    urls = [
+        "  <url>\n"
+        f"    <loc>{xml_escape(base_url + '/')}</loc>\n"
+        "    <changefreq>weekly</changefreq>\n"
+        "    <priority>1.0</priority>\n"
+        "  </url>"
+    ]
+    for r in rows:
+        lastmod = str(r["updated_at"] or "")[:10]
+        loc = xml_escape(f"{base_url}/obra/{r['slug']}")
+        img_loc = xml_escape(f"{base_url}/media/og-obra/{r['slug']}")
+        img_title = xml_escape(r["title"] or "")
+        lastmod_tag = f"    <lastmod>{xml_escape(lastmod)}</lastmod>\n" if lastmod else ""
+        urls.append(
+            "  <url>\n"
+            f"    <loc>{loc}</loc>\n"
+            f"{lastmod_tag}"
+            "    <changefreq>weekly</changefreq>\n"
+            "    <priority>0.8</priority>\n"
+            "    <image:image>\n"
+            f"      <image:loc>{img_loc}</image:loc>\n"
+            f"      <image:title>{img_title}</image:title>\n"
+            "    </image:image>\n"
+            "  </url>"
+        )
+
+    xml_doc = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n'
+        '        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n'
+        + "\n".join(urls)
+        + "\n</urlset>\n"
+    )
+    return Response(xml_doc, mimetype="application/xml; charset=utf-8")
 
 
 @app.route("/api/health")
@@ -791,7 +954,7 @@ def auth_register():
         pw_hash = generate_password_hash(password, method="scrypt")
         now_str = _fmt_utc(now_dt)
         expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
-        gallery_name = get_setting(conn, "gallery_name", "Galán Arte Digital")
+        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
 
         conn.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
         cur = conn.execute(
@@ -953,7 +1116,7 @@ def auth_register_resend():
         code_hash = _hash_otp(email, code)
         now_str = _fmt_utc(now_dt)
         expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
-        gallery_name = get_setting(conn, "gallery_name", "Galán Arte Digital")
+        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
 
         try:
             send_verification_email(

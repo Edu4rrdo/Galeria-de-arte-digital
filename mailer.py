@@ -161,7 +161,7 @@ def send_verification_email(
     to_email: str,
     full_name: str,
     code: str,
-    gallery_name: str = "Galán Arte Digital",
+    gallery_name: str = "Galán Galería Digital",
     expires_minutes: int = 15,
 ) -> None:
     if not is_email_configured():

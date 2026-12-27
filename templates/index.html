@@ -5,8 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ seo_title }}</title>
   <meta name="description" content="{{ seo_description }}">
+  {% if seo_keywords %}<meta name="keywords" content="{{ seo_keywords }}">{% endif %}
+  {% if seo_author %}<meta name="author" content="{{ seo_author }}">{% endif %}
+  <meta name="robots" content="index, follow, max-image-preview:large">
   <link rel="canonical" href="{{ seo_canonical }}">
-  <meta property="og:type" content="website">
+  <meta property="og:type" content="{{ seo_og_type or 'website' }}">
   <meta property="og:locale" content="es_MX">
   <meta property="og:site_name" content="{{ seo_site_name }}">
   <meta property="og:title" content="{{ seo_title }}">
@@ -17,6 +20,7 @@
   <meta name="twitter:title" content="{{ seo_title }}">
   <meta name="twitter:description" content="{{ seo_description }}">
   <meta name="twitter:image" content="{{ seo_og_image }}">
+  {% if seo_jsonld %}<script type="application/ld+json">{{ seo_jsonld | tojson }}</script>{% endif %}
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
   <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon.png?v=2">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2">
@@ -39,7 +43,7 @@
       <div class="auth-brand">
         <div class="brand-monogram">G</div>
         <p class="eyebrow" id="auth-eyebrow">COLECCIÓN DIGITAL</p>
-        <h1 id="auth-gallery-name">Galán Arte Digital</h1>
+        <h1 id="auth-gallery-name">Galán Galería Digital</h1>
         <p id="auth-gallery-tagline" class="auth-tagline">Galería Virtual &amp; Colección Privada</p>
       </div>
 
@@ -116,7 +120,7 @@
           <span class="brand-mark">G</span>
           <span class="brand-text">
             <strong id="nav-gallery-name">Galán</strong>
-            <small>Arte Digital</small>
+            <small>Galería Digital</small>
           </span>
         </button>
       </div>
@@ -921,6 +925,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=10"></script>
+  <script src="/static/js/app.js?v=11"></script>
 </body>
 </html>

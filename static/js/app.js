@@ -5,8 +5,8 @@
 
   const state = {
     config: {
-      gallery_name: "Galán Arte Digital",
-      gallery_tagline: "Galería Virtual & Colección Privada",
+      gallery_name: "Galán Galería Digital",
+      gallery_tagline: "Cuadros Originales, Pinturas al Óleo y Colección en Línea",
       require_login: false,
       shipping_flat_mxn: 0,
       shipping_insured_default: true,
@@ -248,8 +248,11 @@
   }
 
   function applyBranding() {
-    const name = state.config.gallery_name || "Galán Arte Digital";
-    document.title = `${name} — Galería Virtual y Colección`;
+    const name = state.config.gallery_name || "Galán Galería Digital";
+    const artistName = state.config.artist?.name || "Humberto Batista Galán";
+    if (!(document.body.dataset.initialSlug || "").trim()) {
+      document.title = `${name} | Cuadros Originales y Pinturas al Óleo — ${artistName}`;
+    }
     document.getElementById("auth-gallery-name").textContent = name;
     document.getElementById("auth-gallery-tagline").textContent = state.config.gallery_tagline || "";
     const shortName = name.split(" ")[0] || "Galán";

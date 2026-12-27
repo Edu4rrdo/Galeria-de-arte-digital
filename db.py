@@ -1,4 +1,4 @@
-"""Capa de datos SQLite para Galán Arte Digital."""
+"""Capa de datos SQLite para Galán Galería Digital."""
 
 import os
 import re
@@ -14,8 +14,8 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "gallery.db")
 
 DEFAULT_SETTINGS = {
-    "gallery_name": "Galán Arte Digital",
-    "gallery_tagline": "Galería Virtual & Colección Privada",
+    "gallery_name": "Galán Galería Digital",
+    "gallery_tagline": "Cuadros Originales, Pinturas al Óleo y Colección en Línea",
     "require_login": "false",
     "require_email_verification": "false",
     "shipping_flat_mxn": "0",
