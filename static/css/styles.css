@@ -1944,6 +1944,50 @@ select optgroup {
   margin: 0 0 18px;
 }
 
+/* Vista previa de recorte automático de bordes/pared */
+.crop-preview-wrap {
+  margin-top: 8px;
+  padding: 10px 12px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+}
+
+.crop-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.crop-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.crop-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #0d0c0a;
+  border-radius: 8px;
+  padding: 6px;
+  overflow: hidden;
+}
+
+#af-crop-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  border-radius: 4px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
 .btn-gold-outline {
   background: transparent;
   color: var(--gold-light);

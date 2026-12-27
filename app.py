@@ -45,6 +45,7 @@ from db import (
     utc_now,
 )
 from certificate_pdf import build_artwork_certificate_pdf
+from artwork_crop import auto_crop_artwork, detect_artwork_quad, parse_crop_corners
 from mailer import (
     MailerError,
     is_email_configured,
@@ -462,7 +463,7 @@ def _ensure_thumbnail(source: str, filename: str, original_path: str) -> str:
     return thumb_path
 
 
-def _save_uploaded_image(file_storage) -> str:
+def _save_uploaded_image(file_storage, auto_crop: bool = True, crop_corners=None) -> str:
     raw_name = file_storage.filename or ""
     ext = os.path.splitext(raw_name)[1].lower()
     if ext not in ALLOWED_IMAGE_EXTENSIONS:
@@ -486,10 +487,12 @@ def _save_uploaded_image(file_storage) -> str:
                 raise ValueError("Formato de imagen real no permitido.")
             probe.verify()
 
-        # 2. Re-codificación limpia (elimina metadatos peligrosos y limita tamaño)
+        # 2. Re-codificación limpia (elimina metadatos peligrosos, recorta bordes/pared y limita tamaño)
         file_storage.stream.seek(0)
         with Image.open(file_storage.stream) as im:
             im = ImageOps.exif_transpose(im)
+            if auto_crop or crop_corners is not None:
+                im, _, _ = auto_crop_artwork(im, corners=crop_corners, auto_crop=auto_crop)
             if max(im.size) > 2600:
                 im.thumbnail((2600, 2600), Image.Resampling.LANCZOS)
             if ext in (".jpg", ".jpeg"):
@@ -3740,6 +3743,49 @@ def manage_dashboard():
         conn.close()
 
 
+@app.route("/api/manage/artworks/detect-crop", methods=["POST"])
+@require_roles("admin", "owner")
+def detect_artwork_crop():
+    limited = _enforce_rate_limit(
+        "manage_detect_crop",
+        limit=40,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
+
+    image_file = request.files.get("image")
+    if image_file is None or not image_file.filename:
+        return jsonify({"error": "Debes adjuntar una imagen de la obra."}), 400
+
+    ext = os.path.splitext(image_file.filename or "")[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        return jsonify({"error": "Formato de imagen no válido. Usa JPG, PNG o WebP."}), 400
+
+    declared_mime = (image_file.mimetype or "").strip().lower()
+    if declared_mime and declared_mime not in ALLOWED_MIME_PREFIXES:
+        return jsonify({"error": "El tipo MIME del archivo no corresponde a una imagen válida."}), 400
+
+    try:
+        _verify_image_magic_bytes(image_file.stream, ext)
+        image_file.stream.seek(0)
+        with Image.open(image_file.stream) as probe:
+            if (probe.format or "").upper() not in ALLOWED_IMAGE_FORMATS:
+                raise ValueError("Formato de imagen real no permitido.")
+            probe.verify()
+        image_file.stream.seek(0)
+        with Image.open(image_file.stream) as im:
+            im = ImageOps.exif_transpose(im)
+            result = detect_artwork_quad(im)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception:
+        return jsonify({"error": "No fue posible analizar la imagen."}), 400
+
+    return jsonify(result)
+
+
 @app.route("/api/manage/artworks", methods=["POST"])
 @require_roles("admin", "owner")
 def create_artwork():
@@ -3774,8 +3820,18 @@ def create_artwork():
     if image_file is None or not image_file.filename:
         return jsonify({"error": "Debes adjuntar una imagen de la obra."}), 400
 
+    auto_crop = _parse_bool(data.get("auto_crop", "true"))
+    raw_corners = data.get("crop_corners", "")
+    crop_corners = None
+    if raw_corners not in (None, ""):
+        crop_corners = parse_crop_corners(raw_corners)
+        if crop_corners is None:
+            return jsonify({"error": "Las esquinas de recorte no son válidas."}), 400
+
     try:
-        saved_filename = _save_uploaded_image(image_file)
+        saved_filename = _save_uploaded_image(
+            image_file, auto_crop=auto_crop, crop_corners=crop_corners
+        )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -3869,8 +3925,17 @@ def update_artwork(artwork_id: int):
 
         image_file = request.files.get("image") if is_multipart else None
         if image_file and image_file.filename:
+            auto_crop = _parse_bool(data.get("auto_crop", "true"))
+            raw_corners = data.get("crop_corners", "")
+            crop_corners = None
+            if raw_corners not in (None, ""):
+                crop_corners = parse_crop_corners(raw_corners)
+                if crop_corners is None:
+                    return jsonify({"error": "Las esquinas de recorte no son válidas."}), 400
             try:
-                saved = _save_uploaded_image(image_file)
+                saved = _save_uploaded_image(
+                    image_file, auto_crop=auto_crop, crop_corners=crop_corners
+                )
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
             if image_source == "uploads":

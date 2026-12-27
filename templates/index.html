@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=16">
+  <link rel="stylesheet" href="/static/css/styles.css?v=17">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -1169,6 +1169,22 @@
           <input id="af-image" type="file" accept=".jpg,.jpeg,.png,.webp">
         </div>
         <label class="toggle-row">
+          <input id="af-auto-crop" type="checkbox" checked>
+          <span>Recortar bordes y pared automáticamente</span>
+        </label>
+        <div id="af-crop-preview-wrap" class="crop-preview-wrap hidden">
+          <div class="crop-preview-head">
+            <span id="af-crop-status" class="muted">Detectando bordes de la obra…</span>
+            <div class="crop-preview-actions">
+              <button type="button" id="af-crop-redetect" class="btn btn-outline btn-xs">Auto</button>
+              <button type="button" id="af-crop-full" class="btn btn-ghost btn-xs">Sin recorte</button>
+            </div>
+          </div>
+          <div class="crop-stage">
+            <canvas id="af-crop-canvas"></canvas>
+          </div>
+        </div>
+        <label class="toggle-row">
           <input id="af-featured" type="checkbox">
           <span>Marcar como obra destacada</span>
         </label>
@@ -1268,6 +1284,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=21"></script>
+  <script src="/static/js/app.js?v=22"></script>
 </body>
 </html>

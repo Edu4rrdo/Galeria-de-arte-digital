@@ -61,6 +61,12 @@
     manageUsers: [],
     manageOrders: [],
     manageCategories: [],
+    cropFile: null,
+    cropImage: null,
+    cropObjectUrl: "",
+    cropCorners: null,
+    cropDragIdx: -1,
+    cropDetectSeq: 0,
     addresses: [],
     selectedAddressId: null,
     selectingAddressForCart: false,
@@ -2143,9 +2149,191 @@
     }
   }
 
+  const FULL_CROP_CORNERS = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+  ];
+
+  function resetCropEditor() {
+    state.cropDetectSeq += 1;
+    state.cropFile = null;
+    state.cropImage = null;
+    state.cropCorners = null;
+    state.cropDragIdx = -1;
+    if (state.cropObjectUrl) {
+      URL.revokeObjectURL(state.cropObjectUrl);
+      state.cropObjectUrl = "";
+    }
+    const wrap = document.getElementById("af-crop-preview-wrap");
+    if (wrap) wrap.classList.add("hidden");
+    const chk = document.getElementById("af-auto-crop");
+    if (chk) chk.checked = true;
+  }
+
+  function renderCropCanvas() {
+    const canvas = document.getElementById("af-crop-canvas");
+    const img = state.cropImage;
+    if (!canvas || !img) return;
+    const maxW = 460;
+    const maxH = 300;
+    const scale = Math.min(maxW / Math.max(1, img.naturalWidth), maxH / Math.max(1, img.naturalHeight), 1);
+    const cw = Math.max(120, Math.round(img.naturalWidth * scale));
+    const ch = Math.max(90, Math.round(img.naturalHeight * scale));
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(img, 0, 0, cw, ch);
+
+    const corners = state.cropCorners || FULL_CROP_CORNERS;
+    const pts = corners.map(([x, y]) => [x * cw, y * ch]);
+
+    // Máscara oscura fuera del polígono seleccionado
+    ctx.save();
+    ctx.fillStyle = "rgba(10, 9, 8, 0.58)";
+    ctx.beginPath();
+    ctx.rect(0, 0, cw, ch);
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fill("evenodd");
+    ctx.restore();
+
+    // Contorno dorado nítido
+    ctx.save();
+    ctx.strokeStyle = "#e5c890";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Esquinas arrastrables
+    pts.forEach(([px, py], idx) => {
+      const active = state.cropDragIdx === idx;
+      ctx.beginPath();
+      ctx.arc(px, py, active ? 11 : 9, 0, Math.PI * 2);
+      ctx.fillStyle = active ? "#fff2d1" : "#c9a66b";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#161411";
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  async function runAutoCropDetection() {
+    if (!state.cropFile) return;
+    const statusEl = document.getElementById("af-crop-status");
+    const seq = ++state.cropDetectSeq;
+    if (statusEl) statusEl.textContent = "Detectando bordes de la obra…";
+    try {
+      const fd = new FormData();
+      fd.append("image", state.cropFile);
+      const res = await api("/api/manage/artworks/detect-crop", { method: "POST", body: fd });
+      if (seq !== state.cropDetectSeq) return;
+      if (res && Array.isArray(res.corners) && res.corners.length === 4) {
+        state.cropCorners = res.corners.map((p) => [Number(p[0]), Number(p[1])]);
+        renderCropCanvas();
+        if (statusEl) {
+          statusEl.textContent = res.detected
+            ? "Bordes detectados — arrastra las esquinas si quieres ajustar"
+            : "No se detectó pared — arrastra las esquinas si deseas recortar";
+        }
+      }
+    } catch (err) {
+      if (seq !== state.cropDetectSeq) return;
+      state.cropCorners = FULL_CROP_CORNERS.map((p) => [...p]);
+      renderCropCanvas();
+      if (statusEl) statusEl.textContent = err.message || "Ajusta las esquinas manualmente";
+    }
+  }
+
+  function handleCropFileSelected(file) {
+    resetCropEditor();
+    if (!file) return;
+    state.cropFile = file;
+    const wrap = document.getElementById("af-crop-preview-wrap");
+    const statusEl = document.getElementById("af-crop-status");
+    const objUrl = URL.createObjectURL(file);
+    state.cropObjectUrl = objUrl;
+    const img = new Image();
+    img.onload = () => {
+      if (state.cropObjectUrl !== objUrl) return;
+      state.cropImage = img;
+      state.cropCorners = FULL_CROP_CORNERS.map((p) => [...p]);
+      if (wrap) wrap.classList.remove("hidden");
+      renderCropCanvas();
+      const autoChk = document.getElementById("af-auto-crop");
+      if (autoChk && autoChk.checked) {
+        runAutoCropDetection();
+      } else if (statusEl) {
+        statusEl.textContent = "Sin recorte automático";
+      }
+    };
+    img.onerror = () => {
+      resetCropEditor();
+    };
+    img.src = objUrl;
+  }
+
+  function bindCropCanvasEvents() {
+    const canvas = document.getElementById("af-crop-canvas");
+    if (!canvas) return;
+    const getNormPos = (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      return [
+        Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width))),
+        Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height))),
+      ];
+    };
+    canvas.addEventListener("pointerdown", (ev) => {
+      if (!state.cropImage || !state.cropCorners) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = ev.clientX - rect.left;
+      const py = ev.clientY - rect.top;
+      let bestIdx = -1;
+      let bestDist = 28;
+      state.cropCorners.forEach(([nx, ny], idx) => {
+        const d = Math.hypot(nx * rect.width - px, ny * rect.height - py);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = idx;
+        }
+      });
+      if (bestIdx !== -1) {
+        ev.preventDefault();
+        state.cropDragIdx = bestIdx;
+        canvas.setPointerCapture(ev.pointerId);
+        renderCropCanvas();
+      }
+    });
+    canvas.addEventListener("pointermove", (ev) => {
+      if (state.cropDragIdx === -1 || !state.cropCorners) return;
+      ev.preventDefault();
+      state.cropCorners[state.cropDragIdx] = getNormPos(ev);
+      const autoChk = document.getElementById("af-auto-crop");
+      if (autoChk && !autoChk.checked) autoChk.checked = true;
+      renderCropCanvas();
+    });
+    const endDrag = () => {
+      if (state.cropDragIdx === -1) return;
+      state.cropDragIdx = -1;
+      renderCropCanvas();
+    };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+  }
+
   function openArtworkForm(art = null) {
     document.getElementById("af-error").classList.add("hidden");
     document.getElementById("artwork-form").reset();
+    resetCropEditor();
     document.getElementById("af-id").value = art ? art.id : "";
     document.getElementById("art-form-heading").textContent = art ? "Editar obra" : "Nueva obra";
     document.getElementById("af-title").value = art ? art.title : "";
@@ -2198,6 +2386,11 @@
     const fileInput = document.getElementById("af-image");
     if (fileInput.files && fileInput.files[0]) {
       fd.append("image", fileInput.files[0]);
+      const autoCrop = document.getElementById("af-auto-crop")?.checked !== false;
+      fd.append("auto_crop", autoCrop ? "true" : "false");
+      if (autoCrop && Array.isArray(state.cropCorners) && state.cropCorners.length === 4) {
+        fd.append("crop_corners", JSON.stringify(state.cropCorners));
+      }
     } else if (!id) {
       errEl.textContent = "Debes seleccionar una imagen para la nueva obra.";
       errEl.classList.remove("hidden");
@@ -3286,6 +3479,37 @@
     document.getElementById("zoom-lb-out").addEventListener("click", () => setLbZoom(state.lbZoom - 0.6));
     document.getElementById("zoom-lb-reset").addEventListener("click", () => setLbZoom(1));
     document.getElementById("cdm-confirm-btn").addEventListener("click", confirmPendingDelete);
+    document.getElementById("af-image").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      handleCropFileSelected(file || null);
+    });
+    document.getElementById("af-auto-crop").addEventListener("change", (e) => {
+      if (!state.cropImage) return;
+      const statusEl = document.getElementById("af-crop-status");
+      if (e.target.checked) {
+        runAutoCropDetection();
+      } else {
+        state.cropDetectSeq += 1;
+        state.cropCorners = FULL_CROP_CORNERS.map((p) => [...p]);
+        renderCropCanvas();
+        if (statusEl) statusEl.textContent = "Sin recorte automático";
+      }
+    });
+    document.getElementById("af-crop-redetect").addEventListener("click", () => {
+      if (!state.cropFile) return;
+      document.getElementById("af-auto-crop").checked = true;
+      runAutoCropDetection();
+    });
+    document.getElementById("af-crop-full").addEventListener("click", () => {
+      if (!state.cropImage) return;
+      state.cropDetectSeq += 1;
+      document.getElementById("af-auto-crop").checked = false;
+      state.cropCorners = FULL_CROP_CORNERS.map((p) => [...p]);
+      renderCropCanvas();
+      const statusEl = document.getElementById("af-crop-status");
+      if (statusEl) statusEl.textContent = "Sin recorte — se guardará la foto completa";
+    });
+    bindCropCanvasEvents();
 
     // Full-page Cart & Saved Addresses
     document.getElementById("cart-open-btn").addEventListener("click", openCart);
