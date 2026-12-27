@@ -31,6 +31,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from catalog_seed import ARTIST_DEFAULT, CATEGORIES
 from db import (
     BASE_DIR,
+    TRASH_RETENTION_DAYS,
     ensure_category,
     generate_certificate_folio,
     get_categories,
@@ -39,6 +40,7 @@ from db import (
     get_setting,
     get_settings,
     init_db,
+    purge_expired_artworks,
     unique_slug,
     utc_now,
 )
@@ -240,6 +242,11 @@ def _verify_image_magic_bytes(stream, ext: str) -> None:
         raise ValueError("El contenido del archivo no corresponde a una imagen JPG, PNG o WebP válida.")
 
 init_db()
+_boot_conn = get_conn()
+try:
+    purge_expired_artworks(_boot_conn, UPLOADS_DIR)
+finally:
+    _boot_conn.close()
 
 
 def _role_label(role: str) -> str:
@@ -809,7 +816,7 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
     )
     rows = conn.execute(
         "SELECT slug, title, price_mxn, status FROM artworks "
-        "WHERE slug != '' AND status IN ('disponible', 'exhibicion') "
+        "WHERE slug != '' AND deleted_at = '' AND status IN ('disponible', 'exhibicion') "
         "ORDER BY featured DESC, display_order ASC, id ASC LIMIT 24"
     ).fetchall()
     founder_node = {
@@ -899,7 +906,7 @@ def artwork_page(slug: str):
         if not require_login or _current_user(conn) is not None:
             art = conn.execute(
                 "SELECT slug, title, artist, dimensions, technique, category, description, price_mxn, status "
-                "FROM artworks WHERE slug = ?",
+                "FROM artworks WHERE slug = ? AND deleted_at = ?",
                 (slug,),
             ).fetchone()
         base_url = _resolve_app_base_url()
@@ -993,7 +1000,7 @@ def sitemap_xml():
         rows = []
         if not require_login:
             rows = conn.execute(
-                "SELECT slug, title, updated_at FROM artworks WHERE slug != '' "
+                "SELECT slug, title, updated_at FROM artworks WHERE slug != '' AND deleted_at = '' "
                 "ORDER BY featured DESC, display_order ASC, id ASC"
             ).fetchall()
     finally:
@@ -2223,7 +2230,7 @@ def list_artworks():
     featured = request.args.get("featured", "").strip()
     sort = request.args.get("sort", "curated").strip()
 
-    clauses = []
+    clauses = ["deleted_at = ''"]
     params = []
     if category and category != "Todas":
         clauses.append("category = ?")
@@ -2274,7 +2281,7 @@ def list_artworks():
 def get_artwork(artwork_id: int):
     conn = get_conn()
     try:
-        row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        row = conn.execute("SELECT * FROM artworks WHERE id = ? AND deleted_at = ''", (artwork_id,)).fetchone()
         if row is None:
             return jsonify({"error": "Obra no encontrada."}), 404
         user = _current_user(conn)
@@ -2298,7 +2305,7 @@ def toggle_favorite(artwork_id: int):
     conn = get_conn()
     try:
         user = _current_user(conn)
-        art = conn.execute("SELECT id FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        art = conn.execute("SELECT id FROM artworks WHERE id = ? AND deleted_at = ''", (artwork_id,)).fetchone()
         if art is None:
             return jsonify({"error": "Obra no encontrada."}), 404
 
@@ -2350,12 +2357,16 @@ def serve_artwork_variant(slug: str, variant: str):
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT image_source, image_filename FROM artworks WHERE slug = ?",
+            "SELECT image_source, image_filename, deleted_at FROM artworks WHERE slug = ?",
             (slug,),
         ).fetchone()
+        is_manager = False
+        if row is not None and (row["deleted_at"] or ""):
+            u = _current_user(conn)
+            is_manager = bool(u is not None and u["role"] in ("admin", "owner"))
     finally:
         conn.close()
-    if row is None:
+    if row is None or ((row["deleted_at"] or "") and not is_manager):
         return jsonify({"error": "Obra no encontrada."}), 404
     return _send_optimized_variant(row["image_source"], row["image_filename"], variant)
 
@@ -2366,6 +2377,7 @@ def serve_og_cover():
     try:
         row = conn.execute(
             "SELECT image_source, image_filename FROM artworks "
+            "WHERE deleted_at = '' "
             "ORDER BY featured DESC, display_order ASC, id ASC LIMIT 1"
         ).fetchone()
     finally:
@@ -2385,7 +2397,7 @@ def serve_artwork_og_image(slug: str):
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT image_source, image_filename FROM artworks WHERE slug = ?",
+            "SELECT image_source, image_filename FROM artworks WHERE slug = ? AND deleted_at = ''",
             (slug,),
         ).fetchone()
     finally:
@@ -2867,7 +2879,7 @@ def shipping_quote():
     try:
         placeholders = ",".join("?" for _ in unique_ids)
         rows = conn.execute(
-            f"SELECT id, title, dimensions, price_mxn, status FROM artworks WHERE id IN ({placeholders})",
+            f"SELECT id, title, dimensions, price_mxn, status FROM artworks WHERE id IN ({placeholders}) AND deleted_at = ''",
             unique_ids,
         ).fetchall()
         if not rows:
@@ -3015,7 +3027,7 @@ def create_order():
 
         placeholders = ",".join("?" for _ in unique_ids)
         rows = conn.execute(
-            f"SELECT id, title, dimensions, price_mxn, status FROM artworks WHERE id IN ({placeholders})",
+            f"SELECT id, title, dimensions, price_mxn, status FROM artworks WHERE id IN ({placeholders}) AND deleted_at = ''",
             unique_ids,
         ).fetchall()
 
@@ -3124,7 +3136,7 @@ def create_order():
         mp_items = []
         for r in rows:
             upd = conn.execute(
-                "UPDATE artworks SET status = 'reservada', updated_at = ? WHERE id = ? AND status = 'disponible'",
+                "UPDATE artworks SET status = 'reservada', updated_at = ? WHERE id = ? AND status = 'disponible' AND deleted_at = ''",
                 (now, r["id"]),
             )
             if upd.rowcount != 1:
@@ -3678,6 +3690,7 @@ def my_orders():
 def manage_dashboard():
     conn = get_conn()
     try:
+        purge_expired_artworks(conn, UPLOADS_DIR)
         stats = conn.execute(
             """
             SELECT
@@ -3689,8 +3702,12 @@ def manage_dashboard():
                 COALESCE(SUM(CASE WHEN status = 'disponible' THEN price_mxn ELSE 0 END), 0) AS available_value,
                 COALESCE(SUM(CASE WHEN status != 'exhibicion' THEN price_mxn ELSE 0 END), 0) AS catalog_value
             FROM artworks
+            WHERE deleted_at = ''
             """
         ).fetchone()
+        trashed_count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM artworks WHERE deleted_at != ''"
+        ).fetchone()["cnt"]
         order_stats = conn.execute(
             """
             SELECT
@@ -3709,6 +3726,7 @@ def manage_dashboard():
                     "reserved_count": int(stats["reserved_count"] or 0),
                     "sold_count": int(stats["sold_count"] or 0),
                     "exhibition_count": int(stats["exhibition_count"] or 0),
+                    "trashed_count": int(trashed_count or 0),
                     "available_value": float(stats["available_value"] or 0),
                     "catalog_value": float(stats["catalog_value"] or 0),
                     "total_orders": int(order_stats["total_orders"] or 0),
@@ -3813,7 +3831,7 @@ def update_artwork(artwork_id: int):
 
     conn = get_conn()
     try:
-        existing = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        existing = conn.execute("SELECT * FROM artworks WHERE id = ? AND deleted_at = ''", (artwork_id,)).fetchone()
         if existing is None:
             return jsonify({"error": "Obra no encontrada."}), 404
 
@@ -3916,7 +3934,7 @@ def download_artwork_certificate_pdf(artwork_id: int):
 
     conn = get_conn()
     try:
-        row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        row = conn.execute("SELECT * FROM artworks WHERE id = ? AND deleted_at = ''", (artwork_id,)).fetchone()
         if row is None:
             return jsonify({"error": "Obra no encontrada."}), 404
 
@@ -3990,24 +4008,123 @@ def download_artwork_certificate_pdf(artwork_id: int):
         conn.close()
 
 
+@app.route("/api/manage/artworks/trash")
+@require_roles("admin", "owner")
+def list_trashed_artworks():
+    conn = get_conn()
+    try:
+        purge_expired_artworks(conn, UPLOADS_DIR)
+        rows = conn.execute(
+            "SELECT * FROM artworks WHERE deleted_at != '' ORDER BY deleted_at DESC, id DESC"
+        ).fetchall()
+        now_dt = datetime.now(timezone.utc)
+        items = []
+        for r in rows:
+            item = _serialize_artwork(r, include_folio=True)
+            deleted_dt = _parse_utc(r["deleted_at"])
+            expires_dt = deleted_dt + timedelta(days=TRASH_RETENTION_DAYS)
+            rem_secs = max(0.0, (expires_dt - now_dt).total_seconds())
+            days_remaining = max(1, min(TRASH_RETENTION_DAYS, int((rem_secs + 86399) // 86400)))
+            item["deleted_at"] = r["deleted_at"]
+            item["expires_at"] = _fmt_utc(expires_dt)
+            item["days_remaining"] = days_remaining
+            items.append(item)
+        return jsonify({"artworks": items, "retention_days": TRASH_RETENTION_DAYS})
+    finally:
+        conn.close()
+
+
 @app.route("/api/manage/artworks/<int:artwork_id>", methods=["DELETE"])
 @require_roles("admin", "owner")
 def delete_artwork(artwork_id: int):
     conn = get_conn()
     try:
-        existing = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        purge_expired_artworks(conn, UPLOADS_DIR)
+        existing = conn.execute(
+            "SELECT id, title FROM artworks WHERE id = ? AND deleted_at = ''",
+            (artwork_id,),
+        ).fetchone()
         if existing is None:
             return jsonify({"error": "Obra no encontrada."}), 404
+        now = utc_now()
+        conn.execute(
+            "UPDATE artworks SET deleted_at = ?, updated_at = ? WHERE id = ?",
+            (now, now, artwork_id),
+        )
+        conn.commit()
+        _log_security_event(
+            "artwork_trashed",
+            user_id=session.get("user_id"),
+            artwork_id=artwork_id,
+        )
+        return jsonify(
+            {
+                "ok": True,
+                "retention_days": TRASH_RETENTION_DAYS,
+                "deleted_at": now,
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/artworks/<int:artwork_id>/restore", methods=["POST"])
+@require_roles("admin", "owner")
+def restore_artwork(artwork_id: int):
+    conn = get_conn()
+    try:
+        purge_expired_artworks(conn, UPLOADS_DIR)
+        existing = conn.execute(
+            "SELECT * FROM artworks WHERE id = ? AND deleted_at != ''",
+            (artwork_id,),
+        ).fetchone()
+        if existing is None:
+            return jsonify({"error": "La obra no está en la papelera o ya expiró."}), 404
+        ensure_category(conn, existing["category"])
+        conn.execute(
+            "UPDATE artworks SET deleted_at = '', updated_at = ? WHERE id = ?",
+            (utc_now(), artwork_id),
+        )
+        conn.commit()
+        _log_security_event(
+            "artwork_restored",
+            user_id=session.get("user_id"),
+            artwork_id=artwork_id,
+        )
+        restored = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
+        return jsonify({"ok": True, "artwork": _serialize_artwork(restored, include_folio=True)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/artworks/<int:artwork_id>/permanent", methods=["DELETE"])
+@require_roles("admin", "owner")
+def delete_artwork_permanent(artwork_id: int):
+    conn = get_conn()
+    try:
+        existing = conn.execute(
+            "SELECT id, image_source, image_filename FROM artworks WHERE id = ? AND deleted_at != ''",
+            (artwork_id,),
+        ).fetchone()
+        if existing is None:
+            return jsonify({"error": "La obra no está en la papelera."}), 404
         conn.execute("DELETE FROM artworks WHERE id = ?", (artwork_id,))
         conn.commit()
 
-        if existing["image_source"] == "uploads":
-            path = os.path.join(UPLOADS_DIR, existing["image_filename"])
-            if os.path.isfile(path):
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+        if existing["image_source"] == "uploads" and existing["image_filename"]:
+            fname = os.path.basename(str(existing["image_filename"]))
+            if fname:
+                path = os.path.join(UPLOADS_DIR, fname)
+                if os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+        _log_security_event(
+            "artwork_deleted_permanent",
+            user_id=session.get("user_id"),
+            artwork_id=artwork_id,
+        )
         return jsonify({"ok": True})
     finally:
         conn.close()
@@ -4062,7 +4179,7 @@ def manage_delete_category(cat_id: int):
             return jsonify({"error": "Categoría no encontrada."}), 404
 
         in_use = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM artworks WHERE LOWER(category) = LOWER(?)",
+            "SELECT COUNT(*) AS cnt FROM artworks WHERE LOWER(category) = LOWER(?) AND deleted_at = ''",
             (row["name"],),
         ).fetchone()["cnt"]
         if in_use > 0:

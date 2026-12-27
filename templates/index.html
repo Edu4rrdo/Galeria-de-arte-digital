@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=15">
+  <link rel="stylesheet" href="/static/css/styles.css?v=16">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -743,25 +743,43 @@
             <div id="manage-categories-list" class="category-chips"></div>
           </div>
 
-          <div class="pane-toolbar">
-            <input id="manage-art-search" type="search" class="toolbar-input" placeholder="Buscar obra por título o categoría…">
-            <button id="new-artwork-btn" class="btn btn-gold">+ Nueva obra</button>
+          <div class="art-subtabs" role="tablist" aria-label="Vista de obras">
+            <button type="button" class="art-subtab active" data-art-subtab="active">
+              Obras activas (<span id="manage-active-count">0</span>)
+            </button>
+            <button type="button" class="art-subtab" data-art-subtab="trash">
+              Papelera / Restaurar (<span id="manage-trash-count">0</span>)
+            </button>
           </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Obra</th>
-                  <th>Categoría</th>
-                  <th>Dimensiones</th>
-                  <th>Precio (MXN)</th>
-                  <th>Estado</th>
-                  <th>Destacada</th>
-                  <th>Acciones</th>
-                </tr>
-              </thead>
-              <tbody id="manage-artworks-tbody"></tbody>
-            </table>
+
+          <div id="manage-artworks-active-wrap">
+            <div class="pane-toolbar">
+              <input id="manage-art-search" type="search" class="toolbar-input" placeholder="Buscar obra por título o categoría…">
+              <button id="new-artwork-btn" class="btn btn-gold">+ Nueva obra</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Obra</th>
+                    <th>Categoría</th>
+                    <th>Dimensiones</th>
+                    <th>Precio (MXN)</th>
+                    <th>Estado</th>
+                    <th>Destacada</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="manage-artworks-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="manage-artworks-trash-wrap" class="hidden">
+            <div class="trash-notice">
+              Las obras eliminadas se guardan aquí durante <strong>30 días</strong> por si necesitas restaurarlas. Pasado ese plazo se borran permanentemente de forma automática.
+            </div>
+            <div id="manage-trash-list" class="trash-list"></div>
           </div>
         </div>
 
@@ -1212,6 +1230,27 @@
     </div>
   </div>
 
+  <!-- Modal: Confirmar eliminación de obra -->
+  <div id="confirm-delete-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cdm-heading">
+    <div class="modal-backdrop" data-close-modal="confirm-delete-modal"></div>
+    <div class="modal-panel confirm-delete-panel">
+      <button type="button" class="modal-close" data-close-modal="confirm-delete-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="cdm-heading">¿Seguro que quieres eliminarlo?</h3>
+      <div class="confirm-art-preview">
+        <img id="cdm-thumb" class="table-thumb" src="" alt="">
+        <div>
+          <strong id="cdm-title"></strong>
+          <div id="cdm-meta" class="muted" style="font-size:12px"></div>
+        </div>
+      </div>
+      <p id="cdm-message" class="confirm-delete-msg"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal="confirm-delete-modal">Cancelar</button>
+        <button type="button" id="cdm-confirm-btn" class="btn btn-danger">Sí, eliminar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Visor Pantalla Completa con Zoom -->
   <div id="zoom-lightbox" class="zoom-lightbox hidden" role="dialog" aria-modal="true" aria-label="Vista ampliada de la obra">
     <button type="button" class="zoom-lb-close" id="zoom-lb-close" aria-label="Cerrar pantalla completa">&times;</button>
@@ -1229,6 +1268,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=20"></script>
+  <script src="/static/js/app.js?v=21"></script>
 </body>
 </html>

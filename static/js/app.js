@@ -55,6 +55,9 @@
     detailArtwork: null,
     activeView: "gallery",
     manageTab: "overview",
+    manageArtSubtab: "active",
+    trashedArtworks: [],
+    pendingDelete: null,
     manageUsers: [],
     manageOrders: [],
     manageCategories: [],
@@ -1822,8 +1825,9 @@
 
     if (tab === "overview" || tab === "settings") await loadDashboardAndSettings();
     if (tab === "artworks") {
+      switchArtSubtab(state.manageArtSubtab || "active");
       renderManageArtworks();
-      await loadManageCategories();
+      await Promise.all([loadManageCategories(), loadManageTrash()]);
     }
     if (tab === "orders") await loadManageOrders();
     if (tab === "users" && isAdmin()) await loadAdminUsers();
@@ -1925,7 +1929,138 @@
       .join("");
   }
 
+  function switchArtSubtab(subtab) {
+    state.manageArtSubtab = subtab === "trash" ? "trash" : "active";
+    document.querySelectorAll("[data-art-subtab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.artSubtab === state.manageArtSubtab);
+    });
+    const activeWrap = document.getElementById("manage-artworks-active-wrap");
+    const trashWrap = document.getElementById("manage-artworks-trash-wrap");
+    if (activeWrap) activeWrap.classList.toggle("hidden", state.manageArtSubtab !== "active");
+    if (trashWrap) trashWrap.classList.toggle("hidden", state.manageArtSubtab !== "trash");
+  }
+
+  function updateArtCounts() {
+    const activeEl = document.getElementById("manage-active-count");
+    const trashEl = document.getElementById("manage-trash-count");
+    if (activeEl) activeEl.textContent = String(state.artworks.length);
+    if (trashEl) trashEl.textContent = String(state.trashedArtworks.length);
+  }
+
+  async function loadManageTrash() {
+    try {
+      const res = await api("/api/manage/artworks/trash");
+      state.trashedArtworks = res.artworks || [];
+      updateArtCounts();
+      renderManageTrash();
+    } catch (err) {
+      const listEl = document.getElementById("manage-trash-list");
+      if (listEl) listEl.innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderManageTrash() {
+    const wrap = document.getElementById("manage-trash-list");
+    if (!wrap) return;
+    if (!state.trashedArtworks.length) {
+      wrap.innerHTML = `<div class="empty-state">La papelera está vacía. Las obras eliminadas aparecerán aquí durante 30 días.</div>`;
+      return;
+    }
+    wrap.innerHTML = state.trashedArtworks
+      .map((a) => {
+        const d = Number(a.days_remaining || 30);
+        const dayText = d === 1 ? "1 día" : `${d} días`;
+        return `
+          <div class="trash-card">
+            <div class="trash-card-info">
+              <img class="trash-thumb" src="${a.thumb_url}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="64" height="54">
+              <div>
+                <strong>${esc(a.title)}</strong>
+                <div class="muted" style="font-size:12px">${esc(a.category)} · ${esc(a.dimensions)}</div>
+                <div class="trash-meta">
+                  <span>Eliminada: ${esc(a.deleted_at || "")}</span>
+                  <span class="trash-days-pill ${d <= 5 ? "urgent" : ""}">Se borra en ${dayText}</span>
+                </div>
+              </div>
+            </div>
+            <div class="trash-card-actions">
+              <button type="button" class="btn btn-gold btn-sm" data-restore-art="${a.id}">Restaurar</button>
+              <button type="button" class="btn btn-danger btn-sm" data-perm-del-art="${a.id}">Eliminar definitivamente</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+
+  function openConfirmDeleteModal(artworkId, mode = "soft") {
+    const art =
+      mode === "permanent"
+        ? state.trashedArtworks.find((a) => a.id === artworkId)
+        : state.artworks.find((a) => a.id === artworkId);
+    if (!art) return;
+    state.pendingDelete = { id: artworkId, mode };
+    const heading = document.getElementById("cdm-heading");
+    const msg = document.getElementById("cdm-message");
+    const confirmBtn = document.getElementById("cdm-confirm-btn");
+    const thumb = document.getElementById("cdm-thumb");
+    thumb.src = art.thumb_url;
+    thumb.alt = art.title;
+    document.getElementById("cdm-title").textContent = art.title;
+    document.getElementById("cdm-meta").textContent = `${art.category} · ${art.dimensions}`;
+
+    if (mode === "permanent") {
+      heading.textContent = "¿Eliminar definitivamente esta obra?";
+      msg.textContent =
+        "Esta acción es permanente y no podrás restaurar la obra después.";
+      confirmBtn.textContent = "Eliminar para siempre";
+    } else {
+      heading.textContent = "¿Seguro que quieres eliminarlo?";
+      msg.textContent =
+        "La obra se moverá a la Papelera durante 30 días por si necesitas restaurarla; pasado ese plazo se borrará permanentemente.";
+      confirmBtn.textContent = "Sí, eliminar";
+    }
+    openModal("confirm-delete-modal");
+  }
+
+  async function confirmPendingDelete() {
+    if (!state.pendingDelete) return;
+    const { id, mode } = state.pendingDelete;
+    const btn = document.getElementById("cdm-confirm-btn");
+    btn.disabled = true;
+    try {
+      if (mode === "permanent") {
+        await api(`/api/manage/artworks/${id}/permanent`, { method: "DELETE" });
+        toast("Obra eliminada definitivamente.", "success");
+      } else {
+        await api(`/api/manage/artworks/${id}`, { method: "DELETE" });
+        toast("Obra movida a la Papelera (se guardará 30 días).", "success");
+      }
+      state.pendingDelete = null;
+      closeModal("confirm-delete-modal");
+      await loadArtworks();
+      renderManageArtworks();
+      await Promise.all([loadManageTrash(), loadManageCategories()]);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function restoreArtwork(artworkId) {
+    try {
+      await api(`/api/manage/artworks/${artworkId}/restore`, { method: "POST" });
+      toast("Obra restaurada al catálogo.", "success");
+      await loadArtworks();
+      renderManageArtworks();
+      await Promise.all([loadManageTrash(), loadManageCategories()]);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
   function renderManageArtworks() {
+    updateArtCounts();
     const q = document.getElementById("manage-art-search").value.trim().toLowerCase();
     const list = state.artworks.filter((a) => {
       if (!q) return true;
@@ -2088,17 +2223,7 @@
   }
 
   async function deleteArtwork(artworkId) {
-    const art = state.artworks.find((a) => a.id === artworkId);
-    if (!art) return;
-    if (!confirm(`¿Seguro que deseas eliminar “${art.title}”?`)) return;
-    try {
-      await api(`/api/manage/artworks/${artworkId}`, { method: "DELETE" });
-      toast("Obra eliminada.", "success");
-      await loadArtworks();
-      renderManageArtworks();
-    } catch (err) {
-      toast(err.message, "error");
-    }
+    openConfirmDeleteModal(artworkId, "soft");
   }
 
   async function loadManageOrders() {
@@ -2861,9 +2986,25 @@
         if (art) openArtworkForm(art);
         return;
       }
+      const artSubtab = e.target.closest("[data-art-subtab]");
+      if (artSubtab) {
+        switchArtSubtab(artSubtab.dataset.artSubtab);
+        if (artSubtab.dataset.artSubtab === "trash") loadManageTrash();
+        return;
+      }
       const delArt = e.target.closest("[data-del-art]");
       if (delArt) {
         deleteArtwork(Number(delArt.dataset.delArt));
+        return;
+      }
+      const restoreArtBtn = e.target.closest("[data-restore-art]");
+      if (restoreArtBtn) {
+        restoreArtwork(Number(restoreArtBtn.dataset.restoreArt));
+        return;
+      }
+      const permDelBtn = e.target.closest("[data-perm-del-art]");
+      if (permDelBtn) {
+        openConfirmDeleteModal(Number(permDelBtn.dataset.permDelArt), "permanent");
         return;
       }
       const openNewAddr = e.target.closest("[data-open-new-addr]");
@@ -3144,6 +3285,7 @@
     document.getElementById("zoom-lb-in").addEventListener("click", () => setLbZoom(state.lbZoom + 0.6));
     document.getElementById("zoom-lb-out").addEventListener("click", () => setLbZoom(state.lbZoom - 0.6));
     document.getElementById("zoom-lb-reset").addEventListener("click", () => setLbZoom(1));
+    document.getElementById("cdm-confirm-btn").addEventListener("click", confirmPendingDelete);
 
     // Full-page Cart & Saved Addresses
     document.getElementById("cart-open-btn").addEventListener("click", openCart);

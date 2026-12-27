@@ -5,7 +5,7 @@ import re
 import secrets
 import sqlite3
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from werkzeug.security import generate_password_hash
 
 from catalog_seed import ARTIST_DEFAULT, CATEGORIES, INITIAL_ARTWORKS
@@ -13,6 +13,7 @@ from catalog_seed import ARTIST_DEFAULT, CATEGORIES, INITIAL_ARTWORKS
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "gallery.db")
+TRASH_RETENTION_DAYS = 30
 
 DEFAULT_SETTINGS = {
     "gallery_name": "Galería Galán",
@@ -255,6 +256,46 @@ def _migrate_artworks_certificate_folio(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_artworks_deleted_at(conn: sqlite3.Connection) -> None:
+    """Agrega la columna deleted_at para borrado suave / Papelera de 30 días."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(artworks)").fetchall()}
+    if "deleted_at" not in existing:
+        conn.execute("ALTER TABLE artworks ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_artworks_deleted_at ON artworks (deleted_at)")
+
+
+def purge_expired_artworks(
+    conn: sqlite3.Connection,
+    uploads_dir: str | None = None,
+    retention_days: int = TRASH_RETENTION_DAYS,
+) -> int:
+    """Elimina definitivamente las obras que llevan >= retention_days días en Papelera."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=int(retention_days))).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    expired = conn.execute(
+        "SELECT id, image_source, image_filename FROM artworks "
+        "WHERE deleted_at != '' AND deleted_at <= ?",
+        (cutoff,),
+    ).fetchall()
+    if not expired:
+        return 0
+
+    for row in expired:
+        conn.execute("DELETE FROM artworks WHERE id = ?", (row["id"],))
+        if uploads_dir and row["image_source"] == "uploads" and row["image_filename"]:
+            fname = os.path.basename(str(row["image_filename"]))
+            if fname:
+                path = os.path.join(uploads_dir, fname)
+                if os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+    conn.commit()
+    return len(expired)
+
+
 def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
     """Reconstruye artworks si el CHECK de status aún no permite 'exhibicion'."""
     row = conn.execute(
@@ -287,6 +328,7 @@ def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
                 image_source TEXT NOT NULL CHECK (image_source IN ('img', 'uploads')),
                 image_filename TEXT NOT NULL,
                 display_order INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -451,6 +493,7 @@ def init_db() -> None:
                 image_source TEXT NOT NULL CHECK (image_source IN ('img', 'uploads')),
                 image_filename TEXT NOT NULL,
                 display_order INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -559,6 +602,7 @@ def init_db() -> None:
         _migrate_artworks_status_check(conn)
         _migrate_artworks_slug(conn)
         _migrate_artworks_certificate_folio(conn)
+        _migrate_artworks_deleted_at(conn)
 
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
@@ -577,7 +621,8 @@ def init_db() -> None:
 
         # Garantizar que cualquier categoría existente en artworks figure en categories
         existing_art_cats = conn.execute(
-            "SELECT DISTINCT TRIM(category) AS cname FROM artworks WHERE TRIM(category) != '' ORDER BY cname ASC"
+            "SELECT DISTINCT TRIM(category) AS cname FROM artworks "
+            "WHERE TRIM(category) != '' AND deleted_at = '' ORDER BY cname ASC"
         ).fetchall()
         max_cat_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) AS m FROM categories").fetchone()["m"]
         now_cat = utc_now()
@@ -648,7 +693,7 @@ def get_categories_with_counts(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         """
         SELECT c.id, c.name, c.display_order,
-               (SELECT COUNT(*) FROM artworks a WHERE LOWER(a.category) = LOWER(c.name)) AS artwork_count
+               (SELECT COUNT(*) FROM artworks a WHERE LOWER(a.category) = LOWER(c.name) AND a.deleted_at = '') AS artwork_count
           FROM categories c
          ORDER BY c.display_order ASC, c.id ASC
         """
