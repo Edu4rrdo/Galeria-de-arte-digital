@@ -18,7 +18,7 @@ DEFAULT_SETTINGS = {
     "gallery_tagline": "Galería Virtual & Colección Privada",
     "require_login": "false",
     "require_email_verification": "false",
-    "shipping_flat_mxn": "350",
+    "shipping_flat_mxn": "0",
     "contact_email": "contacto@galeria.local",
     "artist_name": "Galán",
     "artist_subtitle": "Artista plástico · Óleo, acrílico y técnica mixta",

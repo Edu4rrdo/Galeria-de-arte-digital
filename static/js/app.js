@@ -1,14 +1,14 @@
 (() => {
   "use strict";
 
-  const MP_METHOD = "Mercado Pago (Tarjeta / MSI / OXXO)";
+  const MP_METHOD = "Mercado Pago (Tarjeta / SPEI / MSI / OXXO)";
 
   const state = {
     config: {
       gallery_name: "Galán Arte Digital",
       gallery_tagline: "Galería Virtual & Colección Privada",
       require_login: false,
-      shipping_flat_mxn: 350,
+      shipping_flat_mxn: 0,
       shipping_insured_default: true,
       categories: [],
       mercadopago_enabled: false,
@@ -31,7 +31,7 @@
     pendingVerifyEmail: "",
     resendTimer: null,
     resendCountdown: 0,
-    reopenCartAfterAuth: false,
+    postAuthAction: null,
     modalZoom: 1,
     lbZoom: 1,
     user: null,
@@ -233,7 +233,7 @@
       } else {
         note.classList.add("warn");
         note.textContent =
-          "Mercado Pago aún no está activado (falta configurar MP_ACCESS_TOKEN en .env). Elige Transferencia SPEI o WhatsApp mientras tanto.";
+          "Mercado Pago aún no está activado (falta configurar MP_ACCESS_TOKEN en .env). Elige Acordar por WhatsApp mientras tanto.";
         submitBtn.textContent = "Confirmar pedido";
       }
     } else {
@@ -319,10 +319,24 @@
   }
 
   function showAuthGate(defaultTab = "login") {
-    document.getElementById("auth-gate").classList.remove("hidden");
-    document.getElementById("app-shell").classList.add("hidden");
+    const gate = document.getElementById("auth-gate");
+    const appShell = document.getElementById("app-shell");
+    const closeBtn = document.getElementById("auth-close-btn");
     const backBtn = document.getElementById("auth-back-btn");
-    backBtn.classList.toggle("hidden", Boolean(state.config.require_login));
+    const canOverlay = !state.config.require_login;
+
+    gate.classList.remove("hidden");
+    gate.classList.toggle("is-overlay", canOverlay);
+    if (canOverlay) {
+      appShell.classList.remove("hidden");
+      closeBtn.classList.remove("hidden");
+      backBtn.classList.add("hidden");
+    } else {
+      appShell.classList.add("hidden");
+      closeBtn.classList.add("hidden");
+      backBtn.classList.add("hidden");
+    }
+
     document.getElementById("auth-eyebrow").textContent = state.config.require_login
       ? "EXPOSICIÓN PRIVADA"
       : "ACCESO DE COLECCIONISTA";
@@ -339,6 +353,65 @@
       }
     }
     setAuthTab(defaultTab);
+  }
+
+  function hideAuthGate() {
+    const gate = document.getElementById("auth-gate");
+    gate.classList.add("hidden");
+    gate.classList.remove("is-overlay");
+  }
+
+  function syncOpenDetailModalButtons() {
+    if (!state.detailArtwork) return;
+    const modal = document.getElementById("artwork-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
+    const refreshed = state.artworks.find((a) => a.id === state.detailArtwork.id);
+    if (!refreshed) return;
+    state.detailArtwork = refreshed;
+
+    const addBtn = document.getElementById("modal-art-add-btn");
+    if (refreshed.status !== "disponible") {
+      addBtn.disabled = true;
+      addBtn.textContent =
+        refreshed.status === "vendida"
+          ? "Obra vendida"
+          : refreshed.status === "exhibicion"
+            ? "Solo exhibición — No en venta"
+            : "Obra reservada";
+    } else if (state.cart.includes(refreshed.id)) {
+      addBtn.disabled = false;
+      addBtn.textContent = "Ver carrito";
+    } else {
+      addBtn.disabled = false;
+      addBtn.textContent = "Agregar al carrito";
+    }
+    document.getElementById("modal-art-fav-btn").textContent =
+      refreshed.is_favorite ? "Quitar de favoritos" : "Guardar favorito";
+  }
+
+  async function completeAuthFlow(welcomeMessage) {
+    const action = state.postAuthAction;
+    state.postAuthAction = null;
+    const wasFullGate = document.getElementById("app-shell").classList.contains("hidden");
+
+    syncAuthUI();
+    hideAuthGate();
+    document.getElementById("app-shell").classList.remove("hidden");
+
+    await loadArtworks();
+    syncOpenDetailModalButtons();
+
+    if (wasFullGate) {
+      switchView(state.activeView || "gallery");
+    }
+    if (action) {
+      if (action.type === "addToCart" && action.artworkId) {
+        addToCart(action.artworkId);
+      } else if (action.type === "openCart") {
+        openCart();
+      }
+    }
+    if (welcomeMessage) toast(welcomeMessage, "success");
   }
 
   function setAuthTab(mode) {
@@ -387,7 +460,7 @@
   }
 
   function showAppShell() {
-    document.getElementById("auth-gate").classList.add("hidden");
+    hideAuthGate();
     document.getElementById("app-shell").classList.remove("hidden");
   }
 
@@ -678,7 +751,7 @@
     document.getElementById("modal-art-shipping").textContent =
       art.status === "exhibicion"
         ? "No disponible para envío"
-        : `Empaque asegurado (${fmtMXN(state.config.shipping_flat_mxn)})`;
+        : "Empaque asegurado (se cotiza por CP)";
     document.getElementById("modal-art-price").textContent =
       art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
 
@@ -859,6 +932,12 @@
       toast("Esta obra no está disponible.", "error");
       return;
     }
+    if (!state.user) {
+      state.postAuthAction = { type: "addToCart", artworkId };
+      showAuthGate("login");
+      toast("Inicia sesión para agregar obras al carrito.", "info");
+      return;
+    }
     if (state.cart.includes(artworkId)) {
       openCart();
       return;
@@ -868,6 +947,7 @@
     toast(`“${art.title}” agregada al carrito.`, "success");
     renderVirtualRoom();
     renderCatalog();
+    syncOpenDetailModalButtons();
   }
 
   function removeFromCart(artworkId) {
@@ -876,16 +956,21 @@
     renderCart();
     renderVirtualRoom();
     renderCatalog();
+    syncOpenDetailModalButtons();
   }
 
   function openCart() {
+    if (!state.user) {
+      state.postAuthAction = { type: "openCart" };
+      showAuthGate("login");
+      toast("Inicia sesión para ver tu carrito y comprar.", "info");
+      return;
+    }
     document.getElementById("cart-success").classList.add("hidden");
     document.getElementById("cart-success-mp-btn").classList.add("hidden");
     document.getElementById("checkout-error").classList.add("hidden");
-    if (state.user) {
-      const nameInput = document.getElementById("co-name");
-      if (!nameInput.value) nameInput.value = state.user.full_name;
-    }
+    const nameInput = document.getElementById("co-name");
+    if (!nameInput.value) nameInput.value = state.user.full_name;
     updatePaymentMethodNote();
     renderCart();
     document.getElementById("cart-drawer").classList.remove("hidden");
@@ -933,17 +1018,19 @@
         quoteBox.dataset.inited = "1";
       }
     }
-    const activeShipping = state.selectedRate
-      ? Number(state.selectedRate.total_price)
-      : Number(state.config.shipping_flat_mxn || 0);
-    const shipLabel = state.selectedRate
-      ? `${fmtMXN(activeShipping)} (${state.selectedRate.carrier_name})`
-      : state.config.envia_enabled
-        ? `${fmtMXN(activeShipping)} (escribe CP para cotizar exacto)`
-        : fmtMXN(activeShipping);
     document.getElementById("cart-subtotal").textContent = fmtMXN(subtotal);
-    document.getElementById("cart-shipping").textContent = shipLabel;
-    document.getElementById("cart-total").textContent = fmtMXN(subtotal + activeShipping);
+    if (state.selectedRate) {
+      const activeShipping = Number(state.selectedRate.total_price);
+      document.getElementById("cart-shipping").textContent =
+        `${fmtMXN(activeShipping)} (${state.selectedRate.carrier_name})`;
+      document.getElementById("cart-total").textContent = fmtMXN(subtotal + activeShipping);
+    } else if (state.config.envia_enabled) {
+      document.getElementById("cart-shipping").textContent = "Por cotizar (ingresa tu CP)";
+      document.getElementById("cart-total").textContent = `${fmtMXN(subtotal)} (+ envío)`;
+    } else {
+      document.getElementById("cart-shipping").textContent = "Por acordar";
+      document.getElementById("cart-total").textContent = fmtMXN(subtotal);
+    }
     summaryEl.classList.remove("hidden");
   }
 
@@ -1045,7 +1132,7 @@
         }
       }
       if (!state.shippingRates.length) {
-        msgEl.textContent = "No encontramos tarifa automática para ese CP/tamaño. Se aplicará el envío base.";
+        msgEl.textContent = "No encontramos tarifa automática para ese CP/tamaño. Prueba otro CP o acuerda el envío por WhatsApp.";
       }
       renderShippingRates();
       renderCart();
@@ -1063,10 +1150,17 @@
     errEl.classList.add("hidden");
 
     if (!state.user) {
-      state.reopenCartAfterAuth = true;
+      state.postAuthAction = { type: "openCart" };
       closeCart();
       showAuthGate("login");
       toast("Inicia sesión o crea tu cuenta verificada para comprar.", "info");
+      return;
+    }
+
+    const paymentMethod = document.getElementById("co-payment").value;
+    if (paymentMethod === MP_METHOD && state.config.envia_enabled && !state.selectedRate) {
+      errEl.textContent = "Ingresa tu código postal y selecciona una opción de envío cotizada antes de pagar con Mercado Pago.";
+      errEl.classList.remove("hidden");
       return;
     }
 
@@ -1462,7 +1556,7 @@
         json: {
           gallery_name: document.getElementById("set-name").value.trim(),
           gallery_tagline: document.getElementById("set-tagline").value.trim(),
-          shipping_flat_mxn: Number(document.getElementById("set-shipping").value),
+          shipping_flat_mxn: 0,
           contact_email: document.getElementById("set-email").value.trim(),
           require_login: document.getElementById("set-require-login").checked,
           require_email_verification: document.getElementById("set-require-email-otp").checked,
@@ -1585,11 +1679,23 @@
       tab.addEventListener("click", () => setAuthTab(tab.dataset.authTab));
     });
     document.getElementById("auth-back-btn").addEventListener("click", async () => {
+      state.postAuthAction = null;
       if (!state.artworks.length) {
         await loadArtworks().catch(() => {});
       }
-      showAppShell();
-      switchView(state.activeView || "gallery");
+      hideAuthGate();
+      document.getElementById("app-shell").classList.remove("hidden");
+    });
+    document.getElementById("auth-close-btn").addEventListener("click", () => {
+      if (state.config.require_login) return;
+      state.postAuthAction = null;
+      hideAuthGate();
+    });
+    document.getElementById("auth-gate").addEventListener("click", (e) => {
+      if (e.target.id === "auth-gate" && !state.config.require_login) {
+        state.postAuthAction = null;
+        hideAuthGate();
+      }
     });
 
     // Login
@@ -1606,15 +1712,7 @@
           },
         });
         state.user = res.user;
-        syncAuthUI();
-        await loadArtworks();
-        showAppShell();
-        switchView("gallery");
-        if (state.reopenCartAfterAuth) {
-          state.reopenCartAfterAuth = false;
-          openCart();
-        }
-        toast(`Bienvenido, ${state.user.full_name}.`, "success");
+        await completeAuthFlow(`Bienvenido, ${state.user.full_name}.`);
       } catch (err) {
         errEl.textContent = err.message;
         errEl.classList.remove("hidden");
@@ -1645,15 +1743,7 @@
           showVerifyStep(res.email || email, res.cooldown_seconds || 60);
         } else if (res.authenticated && res.user) {
           state.user = res.user;
-          syncAuthUI();
-          await loadArtworks();
-          showAppShell();
-          switchView("gallery");
-          if (state.reopenCartAfterAuth) {
-            state.reopenCartAfterAuth = false;
-            openCart();
-          }
-          toast("¡Cuenta creada correctamente!", "success");
+          await completeAuthFlow("¡Cuenta creada correctamente!");
         }
       } catch (err) {
         errEl.textContent = err.message;
@@ -1684,15 +1774,7 @@
         });
         state.user = res.user;
         state.pendingVerifyEmail = "";
-        syncAuthUI();
-        await loadArtworks();
-        showAppShell();
-        switchView("gallery");
-        if (state.reopenCartAfterAuth) {
-          state.reopenCartAfterAuth = false;
-          openCart();
-        }
-        toast("¡Correo verificado! Tu cuenta está activa.", "success");
+        await completeAuthFlow("¡Correo verificado! Tu cuenta está activa.");
       } catch (err) {
         errEl.textContent = err.message;
         errEl.classList.remove("hidden");
@@ -1904,6 +1986,12 @@
           closeFullscreenZoom();
           return;
         }
+        const authGateEl = document.getElementById("auth-gate");
+        if (authGateEl.classList.contains("is-overlay") && !authGateEl.classList.contains("hidden")) {
+          state.postAuthAction = null;
+          hideAuthGate();
+          return;
+        }
         closeModal("artwork-modal");
         closeModal("artwork-form-modal");
         closeModal("user-form-modal");
@@ -1933,10 +2021,10 @@
       t.addEventListener("click", () => setDetailVisualMode(t.dataset.visualMode));
     });
     document.getElementById("modal-art-add-btn").addEventListener("click", () => {
-      if (state.detailArtwork) {
-        addToCart(state.detailArtwork.id);
-        closeModal("artwork-modal");
-      }
+      if (!state.detailArtwork) return;
+      const alreadyInCart = Boolean(state.user && state.cart.includes(state.detailArtwork.id));
+      addToCart(state.detailArtwork.id);
+      if (alreadyInCart) closeModal("artwork-modal");
     });
     document.getElementById("modal-art-fav-btn").addEventListener("click", () => {
       if (state.detailArtwork) toggleFavorite(state.detailArtwork.id);

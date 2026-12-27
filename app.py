@@ -71,10 +71,10 @@ ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 VALID_ROLES = {"admin", "owner", "cliente"}
 VALID_ARTWORK_STATUSES = {"disponible", "reservada", "vendida", "exhibicion"}
 VALID_ORDER_STATUSES = {"pendiente", "confirmado", "enviado", "entregado", "cancelado"}
-MP_PAYMENT_METHOD = "Mercado Pago (Tarjeta / MSI / OXXO)"
+MP_PAYMENT_METHOD = "Mercado Pago (Tarjeta / SPEI / MSI / OXXO)"
 VALID_PAYMENT_METHODS = {
     MP_PAYMENT_METHOD,
-    "Transferencia SPEI",
+    "Mercado Pago (Tarjeta / MSI / OXXO)",
     "Acordar por WhatsApp",
 }
 
@@ -1446,14 +1446,16 @@ def create_order():
     if len(shipping_address) < 8:
         return jsonify({"error": "Indica una dirección de envío completa."}), 400
     if payment_method not in VALID_PAYMENT_METHODS:
-        payment_method = "Transferencia SPEI"
+        payment_method = MP_PAYMENT_METHOD if is_mp_configured() else "Acordar por WhatsApp"
+    elif payment_method == "Mercado Pago (Tarjeta / MSI / OXXO)":
+        payment_method = MP_PAYMENT_METHOD
 
     use_mp = payment_method == MP_PAYMENT_METHOD
     if use_mp and not is_mp_configured():
         return jsonify(
             {
                 "error": "Mercado Pago aún no está configurado en el servidor (falta MP_ACCESS_TOKEN en .env). "
-                         "Puedes elegir Transferencia SPEI o Acordar por WhatsApp."
+                         "Puedes elegir Acordar por WhatsApp."
             }
         ), 503
 
@@ -1486,7 +1488,8 @@ def create_order():
         shipping_service_name = ""
 
         # Seguridad: siempre recalcular/verificar la tarifa de envío real en el servidor.
-        if shipping_carrier and shipping_service and len(dest_postal_code) == 5 and is_envia_configured():
+        has_quoted_selection = bool(shipping_carrier and shipping_service and len(dest_postal_code) == 5)
+        if has_quoted_selection and is_envia_configured():
             try:
                 dest_info, quotes = _get_cached_or_live_quotes(
                     _origin_from_settings(settings),
@@ -1512,8 +1515,14 @@ def create_order():
                 dest_city = dest_info["city"]
             if not dest_state:
                 dest_state = dest_info["state_code"]
+        elif use_mp and is_envia_configured():
+            return jsonify(
+                {
+                    "error": "Ingresa tu código postal de 5 dígitos y selecciona una opción de envío cotizada antes de pagar con Mercado Pago."
+                }
+            ), 400
         else:
-            shipping = round(float(settings.get("shipping_flat_mxn", "350") or 0), 2)
+            shipping = 0.0
 
         total = round(subtotal + shipping, 2)
         order_code = _generate_order_code(conn)

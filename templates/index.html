@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=5">
+  <link rel="stylesheet" href="/static/css/styles.css?v=6">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -34,6 +34,7 @@
     <div class="auth-backdrop"></div>
     <div class="auth-spotlight"></div>
     <div class="auth-card">
+      <button type="button" id="auth-close-btn" class="modal-close auth-close-btn hidden" aria-label="Cerrar">&times;</button>
       <button id="auth-back-btn" class="auth-back-btn hidden" type="button">← Volver a la galería</button>
       <div class="auth-brand">
         <div class="brand-monogram">G</div>
@@ -374,15 +375,10 @@
               <label for="set-tagline">Subtítulo / lema</label>
               <input id="set-tagline" type="text">
             </div>
-            <div class="field-row">
-              <div class="field">
-                <label for="set-shipping">Costo de envío asegurado (MXN)</label>
-                <input id="set-shipping" type="number" min="0" step="10" required>
-              </div>
-              <div class="field">
-                <label for="set-email">Correo de contacto</label>
-                <input id="set-email" type="email">
-              </div>
+            <input id="set-shipping" type="hidden" value="0">
+            <div class="field">
+              <label for="set-email">Correo de contacto</label>
+              <input id="set-email" type="email">
             </div>
             <label class="toggle-row">
               <input id="set-require-login" type="checkbox">
@@ -662,8 +658,7 @@
             <div class="field">
               <label for="co-payment">Método de pago</label>
               <select id="co-payment">
-                <option value="Mercado Pago (Tarjeta / MSI / OXXO)">Mercado Pago (Tarjeta / MSI / OXXO)</option>
-                <option value="Transferencia SPEI">Transferencia SPEI</option>
+                <option value="Mercado Pago (Tarjeta / SPEI / MSI / OXXO)">Mercado Pago (Tarjeta / SPEI / MSI / OXXO)</option>
                 <option value="Acordar por WhatsApp">Acordar por WhatsApp</option>
               </select>
               <p id="mp-status-note" class="mp-status-note hidden"></p>
@@ -824,6 +819,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=5"></script>
+  <script src="/static/js/app.js?v=6"></script>
 </body>
 </html>
