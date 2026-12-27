@@ -20,12 +20,12 @@ DEFAULT_SETTINGS = {
     "require_email_verification": "false",
     "shipping_flat_mxn": "0",
     "contact_email": "contacto@galeria.local",
-    "artist_name": "Galán",
+    "artist_name": "Humberto Batista Galán",
     "artist_subtitle": "Artista plástico · Óleo, acrílico y técnica mixta",
     "artist_location": "Veracruz, México",
     "artist_quote": "“Cada lienzo busca detener un instante de luz, emoción y color para habitar contigo.”",
     "artist_bio": (
-        "Con una trayectoria dedicada al color y la expresión figurativa, Galán crea piezas originales "
+        "Con una trayectoria dedicada al color y la expresión figurativa, Humberto Batista Galán crea piezas originales "
         "que abarcan desde paisajes costeros e internacionales hasta retratos íntimos, composiciones botánicas "
         "y obras simbólicas. Cada cuadro se entrega firmado y con certificado de autenticidad. "
         "Puedes editar esta biografía y subir la fotografía del artista desde el Panel de Gestión."

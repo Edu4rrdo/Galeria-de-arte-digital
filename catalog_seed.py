@@ -1,6 +1,6 @@
 """Catálogo curatorial inicial de las 31 obras existentes en img/."""
 
-ARTIST_DEFAULT = "Galán"
+ARTIST_DEFAULT = "Humberto Batista Galán"
 
 CATEGORIES = [
     "Paisajes y Destinos",

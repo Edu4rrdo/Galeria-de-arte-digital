@@ -17,7 +17,7 @@
       require_email_verification: false,
       envia_enabled: false,
       artist: {
-        name: "Galán",
+        name: "Humberto Batista Galán",
         subtitle: "",
         location: "",
         quote: "",
@@ -258,7 +258,7 @@
     const nameEl = document.getElementById("artist-name");
     if (!nameEl) return;
 
-    nameEl.textContent = artist.name || "Galán";
+    nameEl.textContent = artist.name || "Humberto Batista Galán";
     const sub = artist.subtitle || "";
     const loc = artist.location || "";
     document.getElementById("artist-subtitle").textContent = sub;
@@ -277,7 +277,7 @@
     const phEl = document.getElementById("artist-photo-placeholder");
     if (artist.photo_url) {
       imgEl.src = artist.photo_url;
-      imgEl.alt = `Retrato de ${artist.name || "Galán"}`;
+      imgEl.alt = `Retrato de ${artist.name || "Humberto Batista Galán"}`;
       imgEl.classList.remove("hidden");
       phEl.classList.add("hidden");
     } else {
@@ -1470,7 +1470,9 @@
     document.getElementById("af-status").value = art ? art.status : "disponible";
     document.getElementById("af-price").required = (art ? art.status : "disponible") !== "exhibicion";
     document.getElementById("af-technique").value = art ? art.technique : "Óleo sobre lienzo";
-    document.getElementById("af-artist").value = art ? art.artist : "Galán";
+    document.getElementById("af-artist").value = art
+      ? art.artist
+      : (state.config.artist?.name || "Humberto Batista Galán");
     document.getElementById("af-description").value = art ? art.description : "";
     document.getElementById("af-featured").checked = Boolean(art && art.featured);
     openModal("artwork-form-modal");

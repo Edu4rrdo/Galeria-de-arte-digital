@@ -535,7 +535,7 @@ def index():
     base_url = _resolve_app_base_url()
     gallery_name = settings.get("gallery_name", "Galán Arte Digital")
     tagline = settings.get("gallery_tagline", "Galería Virtual & Colección Privada")
-    artist_name = settings.get("artist_name", "Galán")
+    artist_name = settings.get("artist_name", ARTIST_DEFAULT)
     meta_desc = (
         f"Explora la colección virtual de obras originales de {artist_name}. "
         f"{tagline} con certificado de autenticidad y envío asegurado en México."
@@ -569,7 +569,7 @@ def artwork_page(slug: str):
     base_url = _resolve_app_base_url()
     gallery_name = settings.get("gallery_name", "Galán Arte Digital")
     tagline = settings.get("gallery_tagline", "Galería Virtual & Colección Privada")
-    artist_name = settings.get("artist_name", "Galán")
+    artist_name = settings.get("artist_name", ARTIST_DEFAULT)
 
     if art is None:
         meta_desc = (
@@ -612,7 +612,7 @@ def _serialize_artist(settings: dict) -> dict:
             ver = int(os.path.getmtime(candidate))
             photo_url = f"/media/artist?v={ver}"
     return {
-        "name": settings.get("artist_name", "Galán"),
+        "name": settings.get("artist_name", ARTIST_DEFAULT),
         "subtitle": settings.get("artist_subtitle", ""),
         "location": settings.get("artist_location", ""),
         "quote": settings.get("artist_quote", ""),
@@ -2241,7 +2241,7 @@ def update_settings():
                 "true" if _parse_bool(data["require_email_verification"]) else "false"
             )
         if "artist_name" in data:
-            updates["artist_name"] = str(data["artist_name"]).strip()[:80] or "Galán"
+            updates["artist_name"] = str(data["artist_name"]).strip()[:80] or ARTIST_DEFAULT
         if "artist_subtitle" in data:
             updates["artist_subtitle"] = str(data["artist_subtitle"]).strip()[:140]
         if "artist_location" in data:
