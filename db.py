@@ -7,7 +7,7 @@ import unicodedata
 from datetime import datetime, timezone
 from werkzeug.security import generate_password_hash
 
-from catalog_seed import ARTIST_DEFAULT, INITIAL_ARTWORKS
+from catalog_seed import ARTIST_DEFAULT, CATEGORIES, INITIAL_ARTWORKS
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -40,6 +40,7 @@ DEFAULT_SETTINGS = {
     "origin_city": "Veracruz",
     "origin_state": "VE",
     "shipping_insured_default": "true",
+    "auto_generate_label": "true",
 }
 
 
@@ -287,6 +288,8 @@ def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
         ("tracking_number", "TEXT NOT NULL DEFAULT ''"),
         ("label_url", "TEXT NOT NULL DEFAULT ''"),
         ("track_url", "TEXT NOT NULL DEFAULT ''"),
+        ("label_status", "TEXT NOT NULL DEFAULT ''"),
+        ("label_error", "TEXT NOT NULL DEFAULT ''"),
     ]
     for col, definition in migrations:
         if col not in existing:
@@ -379,6 +382,8 @@ def init_db() -> None:
                 tracking_number TEXT NOT NULL DEFAULT '',
                 label_url TEXT NOT NULL DEFAULT '',
                 track_url TEXT NOT NULL DEFAULT '',
+                label_status TEXT NOT NULL DEFAULT '',
+                label_error TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id)
             );
@@ -406,6 +411,13 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS categories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                display_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
             """
         )
 
@@ -419,6 +431,33 @@ def init_db() -> None:
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
                 (key, value),
             )
+
+        cat_count = conn.execute("SELECT COUNT(*) AS cnt FROM categories").fetchone()["cnt"]
+        if cat_count == 0:
+            now_cat = utc_now()
+            for idx, cname in enumerate(CATEGORIES, start=1):
+                conn.execute(
+                    "INSERT OR IGNORE INTO categories (name, display_order, created_at) VALUES (?, ?, ?)",
+                    (cname.strip(), idx, now_cat),
+                )
+
+        # Garantizar que cualquier categoría existente en artworks figure en categories
+        existing_art_cats = conn.execute(
+            "SELECT DISTINCT TRIM(category) AS cname FROM artworks WHERE TRIM(category) != '' ORDER BY cname ASC"
+        ).fetchall()
+        max_cat_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) AS m FROM categories").fetchone()["m"]
+        now_cat = utc_now()
+        for row in existing_art_cats:
+            cname = row["cname"]
+            exists_cat = conn.execute(
+                "SELECT 1 FROM categories WHERE LOWER(name) = LOWER(?)", (cname,)
+            ).fetchone()
+            if exists_cat is None:
+                max_cat_order += 1
+                conn.execute(
+                    "INSERT OR IGNORE INTO categories (name, display_order, created_at) VALUES (?, ?, ?)",
+                    (cname, max_cat_order, now_cat),
+                )
 
         count = conn.execute("SELECT COUNT(*) AS cnt FROM artworks").fetchone()["cnt"]
         if count == 0:
@@ -457,3 +496,48 @@ def init_db() -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def get_categories(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute(
+        "SELECT name FROM categories ORDER BY display_order ASC, id ASC"
+    ).fetchall()
+    return [r["name"] for r in rows]
+
+
+def get_categories_with_counts(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT c.id, c.name, c.display_order,
+               (SELECT COUNT(*) FROM artworks a WHERE LOWER(a.category) = LOWER(c.name)) AS artwork_count
+          FROM categories c
+         ORDER BY c.display_order ASC, c.id ASC
+        """
+    ).fetchall()
+    return [
+        {
+            "id": int(r["id"]),
+            "name": r["name"],
+            "display_order": int(r["display_order"]),
+            "artwork_count": int(r["artwork_count"] or 0),
+        }
+        for r in rows
+    ]
+
+
+def ensure_category(conn: sqlite3.Connection, name: str) -> str:
+    clean = re.sub(r"\s+", " ", str(name or "").strip())[:60]
+    if not clean:
+        return CATEGORIES[0]
+    existing = conn.execute(
+        "SELECT name FROM categories WHERE LOWER(name) = LOWER(?)",
+        (clean,),
+    ).fetchone()
+    if existing is not None:
+        return existing["name"]
+    max_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) AS m FROM categories").fetchone()["m"]
+    conn.execute(
+        "INSERT INTO categories (name, display_order, created_at) VALUES (?, ?, ?)",
+        (clean, int(max_order) + 1, utc_now()),
+    )
+    return clean

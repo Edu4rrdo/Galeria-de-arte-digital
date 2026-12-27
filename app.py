@@ -27,6 +27,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from catalog_seed import ARTIST_DEFAULT, CATEGORIES
 from db import (
     BASE_DIR,
+    ensure_category,
+    get_categories,
+    get_categories_with_counts,
     get_conn,
     get_setting,
     get_settings,
@@ -42,6 +45,7 @@ ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP", "MPO"}
 ALLOWED_MIME_PREFIXES = ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/pjpeg", "application/octet-stream", "")
 from shipping_envia import (
     EnviaError,
+    cancel_shipping_label,
     estimate_package_from_artwork,
     generate_shipping_label,
     is_envia_configured,
@@ -402,6 +406,8 @@ def _serialize_order(conn, row) -> dict:
         "tracking_number": row["tracking_number"] if "tracking_number" in keys else "",
         "label_url": row["label_url"] if "label_url" in keys else "",
         "track_url": row["track_url"] if "track_url" in keys else "",
+        "label_status": row["label_status"] if "label_status" in keys else "",
+        "label_error": row["label_error"] if "label_error" in keys else "",
         "created_at": row["created_at"],
         "items": [
             {
@@ -629,6 +635,7 @@ def _serialize_public_settings(settings: dict, include_origin: bool = False) -> 
         "require_email_verification": settings.get("require_email_verification", "false") == "true",
         "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
         "shipping_insured_default": settings.get("shipping_insured_default", "true") == "true",
+        "auto_generate_label": settings.get("auto_generate_label", "true") == "true",
         "contact_email": settings["contact_email"],
         "artist": _serialize_artist(settings),
     }
@@ -650,7 +657,8 @@ def public_config():
                 "require_email_verification": settings.get("require_email_verification", "false") == "true",
                 "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
                 "shipping_insured_default": settings.get("shipping_insured_default", "true") == "true",
-                "categories": CATEGORIES,
+                "auto_generate_label": settings.get("auto_generate_label", "true") == "true",
+                "categories": get_categories(conn) or CATEGORIES,
                 "mercadopago_enabled": is_mp_configured(),
                 "mercadopago_sandbox": is_mp_sandbox(),
                 "email_verification_enabled": is_email_configured(),
@@ -1027,7 +1035,7 @@ def list_artworks():
             params,
         ).fetchall()
         artworks = [_serialize_artwork(r, favorite_ids) for r in rows]
-        return jsonify({"artworks": artworks, "total": len(artworks), "categories": CATEGORIES})
+        return jsonify({"artworks": artworks, "total": len(artworks), "categories": get_categories(conn) or CATEGORIES})
     finally:
         conn.close()
 
@@ -1274,8 +1282,188 @@ def _apply_mp_order_to_order(conn, mp_order_data: dict) -> tuple[dict | None, st
         )
 
     conn.commit()
+    _handle_mp_label_automation(conn, order["id"], payment_status)
     updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone()
     return _serialize_order(conn, updated), "ok"
+
+
+def _generate_label_for_order(conn, order_id: int, mark_shipped: bool = True) -> tuple[dict, dict, bool]:
+    """Genera y guarda la guía PDF en Envia.com de forma idempotente."""
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if order is None:
+        raise LookupError("Pedido no encontrado.")
+    keys = order.keys()
+    cur_label_status = order["label_status"] if "label_status" in keys else ""
+    if order["label_url"] and cur_label_status != "cancelada":
+        return _serialize_order(conn, order), {}, True
+
+    carrier = str(order["shipping_carrier"] or "").strip()
+    service = str(order["shipping_service"] or "").strip()
+    dest_cp = str(order["dest_postal_code"] or "").strip()
+    if not carrier or not service or len(dest_cp) != 5:
+        raise ValueError("Este pedido no tiene paquetería o código postal estructurado de Envia.com.")
+
+    items = conn.execute(
+        """
+        SELECT oi.artwork_id, oi.title_snapshot AS title, oi.dimensions_snapshot AS dimensions, oi.price_mxn
+          FROM order_items oi
+         WHERE oi.order_id = ?
+        """,
+        (order_id,),
+    ).fetchall()
+    artworks = [dict(it) for it in items]
+    settings = get_settings(conn)
+    origin = _origin_from_settings(settings)
+
+    dest_city = order["dest_city"]
+    dest_state = order["dest_state"]
+    if not dest_city or not dest_state:
+        try:
+            info = lookup_mx_postal_code(dest_cp)
+            dest_city = dest_city or info["city"]
+            dest_state = dest_state or info["state_code"]
+        except EnviaError:
+            pass
+
+    destination = {
+        "name": order["customer_name"],
+        "email": order["customer_email"],
+        "phone": order["customer_phone"],
+        "street": order["dest_street"] or order["shipping_address"],
+        "number": order["dest_number"] or "S/N",
+        "district": order["dest_district"] or "Centro",
+        "city": dest_city,
+        "state": dest_state,
+        "postal_code": dest_cp,
+    }
+
+    label_info = generate_shipping_label(
+        origin=origin,
+        destination=destination,
+        artworks=artworks,
+        carrier=carrier,
+        service=service,
+        insured=bool(order["shipping_insured"]),
+        comments=f"Pedido {order['order_code']} — Obra de arte frágil",
+    )
+
+    now = utc_now()
+    if mark_shipped:
+        conn.execute(
+            """
+            UPDATE orders
+               SET tracking_number = ?,
+                   label_url = ?,
+                   track_url = ?,
+                   label_status = 'generada',
+                   label_error = '',
+                   status = 'enviado'
+             WHERE id = ?
+            """,
+            (
+                label_info["tracking_number"],
+                label_info["label_url"],
+                label_info["track_url"],
+                order_id,
+            ),
+        )
+    else:
+        conn.execute(
+            """
+            UPDATE orders
+               SET tracking_number = ?,
+                   label_url = ?,
+                   track_url = ?,
+                   label_status = 'generada',
+                   label_error = ''
+             WHERE id = ?
+            """,
+            (
+                label_info["tracking_number"],
+                label_info["label_url"],
+                label_info["track_url"],
+                order_id,
+            ),
+        )
+    artwork_ids = [r["artwork_id"] for r in items if r["artwork_id"]]
+    if artwork_ids:
+        placeholders = ",".join("?" for _ in artwork_ids)
+        conn.execute(
+            f"UPDATE artworks SET status = 'vendida', updated_at = ? WHERE id IN ({placeholders})",
+            [now, *artwork_ids],
+        )
+    conn.commit()
+    updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    return _serialize_order(conn, updated), label_info, False
+
+
+def _cancel_label_for_order(conn, order_id: int) -> dict:
+    """Cancela la guía activa de Envia.com si aún no ha sido escaneada."""
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if order is None:
+        return {"cancelled": False, "skipped": True}
+    keys = order.keys()
+    cur_label_status = order["label_status"] if "label_status" in keys else ""
+    if (
+        not order["label_url"]
+        or not order["tracking_number"]
+        or not order["shipping_carrier"]
+        or cur_label_status == "cancelada"
+    ):
+        return {"cancelled": False, "skipped": True}
+
+    res = cancel_shipping_label(order["shipping_carrier"], order["tracking_number"])
+    conn.execute(
+        """
+        UPDATE orders
+           SET label_status = 'cancelada',
+               label_url = '',
+               label_error = ''
+         WHERE id = ?
+        """,
+        (order_id,),
+    )
+    conn.commit()
+    return res
+
+
+def _handle_mp_label_automation(conn, order_id: int, payment_status: str) -> None:
+    """Genera o cancela automáticamente la guía PDF según el estado de pago en Mercado Pago."""
+    if not is_envia_configured():
+        return
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if order is None:
+        return
+    keys = order.keys()
+    cur_label_status = order["label_status"] if "label_status" in keys else ""
+
+    if payment_status == "aprobado":
+        if get_setting(conn, "auto_generate_label", "true") != "true":
+            return
+        if order["label_url"] and cur_label_status != "cancelada":
+            return
+        if not (order["shipping_carrier"] and order["shipping_service"] and len(str(order["dest_postal_code"] or "")) == 5):
+            return
+        try:
+            _generate_label_for_order(conn, order_id, mark_shipped=False)
+        except (EnviaError, ValueError, LookupError) as exc:
+            print(f"[AVISO AUTO-GUIA MP] Pedido {order['order_code']}: {exc}")
+            conn.execute(
+                "UPDATE orders SET label_status = 'error', label_error = ? WHERE id = ?",
+                (str(exc)[:240], order_id),
+            )
+            conn.commit()
+    elif payment_status in ("reembolsado", "cancelado"):
+        if order["label_url"] and order["tracking_number"] and cur_label_status != "cancelada":
+            try:
+                _cancel_label_for_order(conn, order_id)
+            except EnviaError as exc:
+                print(f"[AVISO AUTO-CANCELAR GUIA MP] Pedido {order['order_code']}: {exc}")
+                conn.execute(
+                    "UPDATE orders SET label_error = ? WHERE id = ?",
+                    (f"No se pudo anular guía automáticamente: {exc}"[:240], order_id),
+                )
+                conn.commit()
 
 
 def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, str]:
@@ -1337,6 +1525,7 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
         )
 
     conn.commit()
+    _handle_mp_label_automation(conn, order["id"], payment_status)
     updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone()
     return _serialize_order(conn, updated), "ok"
 
@@ -1912,6 +2101,7 @@ def create_artwork():
 
     conn = get_conn()
     try:
+        cat_name = ensure_category(conn, category or CATEGORIES[0])
         max_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) AS m FROM artworks").fetchone()["m"]
         slug = unique_slug(conn, title)
         now = utc_now()
@@ -1929,7 +2119,7 @@ def create_artwork():
                 title,
                 artist,
                 dimensions,
-                category or CATEGORIES[0],
+                cat_name,
                 technique,
                 description,
                 price_mxn,
@@ -1943,7 +2133,7 @@ def create_artwork():
         )
         conn.commit()
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (cur.lastrowid,)).fetchone()
-        return jsonify({"artwork": _serialize_artwork(row)}), 201
+        return jsonify({"artwork": _serialize_artwork(row), "categories": get_categories(conn)}), 201
     finally:
         conn.close()
 
@@ -2003,6 +2193,7 @@ def update_artwork(artwork_id: int):
             image_source = "uploads"
             image_filename = saved
 
+        cat_name = ensure_category(conn, category or existing["category"])
         conn.execute(
             """
             UPDATE artworks
@@ -2015,7 +2206,7 @@ def update_artwork(artwork_id: int):
                 title,
                 artist,
                 dimensions,
-                category or existing["category"],
+                cat_name,
                 technique,
                 description,
                 price_mxn,
@@ -2036,7 +2227,7 @@ def update_artwork(artwork_id: int):
                 pass
 
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
-        return jsonify({"artwork": _serialize_artwork(row)})
+        return jsonify({"artwork": _serialize_artwork(row), "categories": get_categories(conn)})
     finally:
         conn.close()
 
@@ -2060,6 +2251,74 @@ def delete_artwork(artwork_id: int):
                 except OSError:
                     pass
         return jsonify({"ok": True})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/categories")
+@require_roles("admin", "owner")
+def manage_list_categories():
+    conn = get_conn()
+    try:
+        return jsonify({"categories": get_categories_with_counts(conn)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/categories", methods=["POST"])
+@require_roles("admin", "owner")
+def manage_create_category():
+    data = request.get_json(silent=True) or {}
+    name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())
+    if len(name) < 2 or len(name) > 60:
+        return jsonify({"error": "El nombre de la categoría debe tener entre 2 y 60 caracteres."}), 400
+
+    conn = get_conn()
+    try:
+        exists = conn.execute(
+            "SELECT id FROM categories WHERE LOWER(name) = LOWER(?)", (name,)
+        ).fetchone()
+        if exists is not None:
+            return jsonify({"error": "Esa categoría ya existe."}), 409
+
+        max_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) AS m FROM categories").fetchone()["m"]
+        cur = conn.execute(
+            "INSERT INTO categories (name, display_order, created_at) VALUES (?, ?, ?)",
+            (name, int(max_order) + 1, utc_now()),
+        )
+        conn.commit()
+        cats = get_categories_with_counts(conn)
+        created = next((c for c in cats if c["id"] == cur.lastrowid), None)
+        return jsonify({"category": created, "categories": cats}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/categories/<int:cat_id>", methods=["DELETE"])
+@require_roles("admin", "owner")
+def manage_delete_category(cat_id: int):
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id, name FROM categories WHERE id = ?", (cat_id,)).fetchone()
+        if row is None:
+            return jsonify({"error": "Categoría no encontrada."}), 404
+
+        in_use = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM artworks WHERE LOWER(category) = LOWER(?)",
+            (row["name"],),
+        ).fetchone()["cnt"]
+        if in_use > 0:
+            return jsonify(
+                {"error": f"No puedes eliminar “{row['name']}” porque tiene {in_use} obra(s) asignada(s)."}
+            ), 409
+
+        total = conn.execute("SELECT COUNT(*) AS cnt FROM categories").fetchone()["cnt"]
+        if total <= 1:
+            return jsonify({"error": "Debe permanecer al menos una categoría en la galería."}), 400
+
+        conn.execute("DELETE FROM categories WHERE id = ?", (cat_id,))
+        conn.commit()
+        return jsonify({"ok": True, "categories": get_categories_with_counts(conn)})
     finally:
         conn.close()
 
@@ -2117,8 +2376,30 @@ def update_order_status(order_id: int):
                 )
 
         conn.commit()
+        label_cancelled = False
+        label_cancel_warning = ""
+        if new_status == "cancelado" and is_envia_configured():
+            keys = order.keys()
+            cur_label_status = order["label_status"] if "label_status" in keys else ""
+            if order["label_url"] and order["tracking_number"] and cur_label_status != "cancelada":
+                try:
+                    _cancel_label_for_order(conn, order_id)
+                    label_cancelled = True
+                except EnviaError as exc:
+                    label_cancel_warning = str(exc)
+                    conn.execute(
+                        "UPDATE orders SET label_error = ? WHERE id = ?",
+                        (f"No se pudo anular guía automáticamente: {exc}"[:240], order_id),
+                    )
+                    conn.commit()
+
         updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-        return jsonify({"order": _serialize_order(conn, updated)})
+        payload = {"order": _serialize_order(conn, updated)}
+        if label_cancelled:
+            payload["label_cancelled"] = True
+        if label_cancel_warning:
+            payload["label_cancel_warning"] = label_cancel_warning
+        return jsonify(payload)
     finally:
         conn.close()
 
@@ -2128,94 +2409,48 @@ def update_order_status(order_id: int):
 def manage_generate_label(order_id: int):
     conn = get_conn()
     try:
+        try:
+            order_data, label_info, already = _generate_label_for_order(conn, order_id, mark_shipped=True)
+        except LookupError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except EnviaError as exc:
+            conn.execute(
+                "UPDATE orders SET label_status = 'error', label_error = ? WHERE id = ?",
+                (str(exc)[:240], order_id),
+            )
+            conn.commit()
+            return jsonify({"error": str(exc)}), 502
+
+        if already:
+            return jsonify({"order": order_data, "already_generated": True})
+        return jsonify({"order": order_data, "label": label_info})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/orders/<int:order_id>/cancel-label", methods=["POST"])
+@require_roles("admin", "owner")
+def manage_cancel_label(order_id: int):
+    conn = get_conn()
+    try:
         order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
         if order is None:
             return jsonify({"error": "Pedido no encontrado."}), 404
-        if order["label_url"]:
-            return jsonify({"order": _serialize_order(conn, order), "already_generated": True})
-
-        carrier = str(order["shipping_carrier"] or "").strip()
-        service = str(order["shipping_service"] or "").strip()
-        dest_cp = str(order["dest_postal_code"] or "").strip()
-        if not carrier or not service or len(dest_cp) != 5:
-            return jsonify(
-                {"error": "Este pedido no tiene paquetería o código postal estructurado de Envia.com."}
-            ), 400
-
-        items = conn.execute(
-            """
-            SELECT oi.artwork_id, oi.title_snapshot AS title, oi.dimensions_snapshot AS dimensions, oi.price_mxn
-              FROM order_items oi
-             WHERE oi.order_id = ?
-            """,
-            (order_id,),
-        ).fetchall()
-        artworks = [dict(it) for it in items]
-        settings = get_settings(conn)
-        origin = _origin_from_settings(settings)
-
-        dest_city = order["dest_city"]
-        dest_state = order["dest_state"]
-        if not dest_city or not dest_state:
-            try:
-                info = lookup_mx_postal_code(dest_cp)
-                dest_city = dest_city or info["city"]
-                dest_state = dest_state or info["state_code"]
-            except EnviaError:
-                pass
-
-        destination = {
-            "name": order["customer_name"],
-            "email": order["customer_email"],
-            "phone": order["customer_phone"],
-            "street": order["dest_street"] or order["shipping_address"],
-            "number": order["dest_number"] or "S/N",
-            "district": order["dest_district"] or "Centro",
-            "city": dest_city,
-            "state": dest_state,
-            "postal_code": dest_cp,
-        }
-
         try:
-            label_info = generate_shipping_label(
-                origin=origin,
-                destination=destination,
-                artworks=artworks,
-                carrier=carrier,
-                service=service,
-                insured=bool(order["shipping_insured"]),
-                comments=f"Pedido {order['order_code']} — Obra de arte frágil",
-            )
+            res = _cancel_label_for_order(conn, order_id)
         except EnviaError as exc:
-            return jsonify({"error": str(exc)}), 502
-
-        now = utc_now()
-        conn.execute(
-            """
-            UPDATE orders
-               SET tracking_number = ?,
-                   label_url = ?,
-                   track_url = ?,
-                   status = 'enviado'
-             WHERE id = ?
-            """,
-            (
-                label_info["tracking_number"],
-                label_info["label_url"],
-                label_info["track_url"],
-                order_id,
-            ),
-        )
-        artwork_ids = [r["artwork_id"] for r in items if r["artwork_id"]]
-        if artwork_ids:
-            placeholders = ",".join("?" for _ in artwork_ids)
             conn.execute(
-                f"UPDATE artworks SET status = 'vendida', updated_at = ? WHERE id IN ({placeholders})",
-                [now, *artwork_ids],
+                "UPDATE orders SET label_error = ? WHERE id = ?",
+                (f"No se pudo anular guía: {exc}"[:240], order_id),
             )
-        conn.commit()
+            conn.commit()
+            return jsonify({"error": str(exc)}), 502
+        if res.get("skipped"):
+            return jsonify({"error": "Este pedido no tiene una guía activa para cancelar."}), 400
         updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-        return jsonify({"order": _serialize_order(conn, updated), "label": label_info})
+        return jsonify({"order": _serialize_order(conn, updated), "cancel_result": res})
     finally:
         conn.close()
 
@@ -2253,6 +2488,10 @@ def update_settings():
         if "shipping_insured_default" in data:
             updates["shipping_insured_default"] = (
                 "true" if _parse_bool(data["shipping_insured_default"]) else "false"
+            )
+        if "auto_generate_label" in data:
+            updates["auto_generate_label"] = (
+                "true" if _parse_bool(data["auto_generate_label"]) else "false"
             )
         origin_keys = {
             "origin_name": 80,

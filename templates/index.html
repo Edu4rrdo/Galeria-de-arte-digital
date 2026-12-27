@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=6">
+  <link rel="stylesheet" href="/static/css/styles.css?v=7">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -333,6 +333,20 @@
 
         <!-- Tab: Obras -->
         <div class="manage-pane" id="manage-pane-artworks">
+          <div class="categories-manager" aria-label="Categorías de la galería">
+            <div class="categories-manager-head">
+              <div>
+                <h3>Categorías de la galería</h3>
+                <p class="muted">Crea salas y categorías propias; aparecerán en el Recorrido Virtual, Catálogo y al subir obras.</p>
+              </div>
+              <form id="add-category-form" class="category-add-form">
+                <input id="new-category-input" type="text" class="toolbar-input" minlength="2" maxlength="60" placeholder="Nueva categoría (ej. Marina)" required>
+                <button type="submit" class="btn btn-gold btn-sm">+ Agregar</button>
+              </form>
+            </div>
+            <div id="manage-categories-list" class="category-chips"></div>
+          </div>
+
           <div class="pane-toolbar">
             <input id="manage-art-search" type="search" class="toolbar-input" placeholder="Buscar obra por título o categoría…">
             <button id="new-artwork-btn" class="btn btn-gold">+ Nueva obra</button>
@@ -474,6 +488,10 @@
             <label class="toggle-row">
               <input id="set-shipping-insured-default" type="checkbox">
               <span><strong>Seguro de envío activo por defecto</strong> — incluir cobertura por el valor declarado de cada obra al cotizar en Envia.com.</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-auto-generate-label" type="checkbox">
+              <span><strong>Generar guía PDF automáticamente al confirmar Mercado Pago</strong> — se descuenta de tu saldo en Envia.com al aprobarse el pago. Si el pedido se cancela antes del escaneo, la guía se anula automáticamente.</span>
             </label>
 
             <button type="submit" class="btn btn-gold">Guardar configuración</button>
@@ -667,6 +685,9 @@
               <label for="co-notes">Notas adicionales (opcional)</label>
               <input id="co-notes" type="text" placeholder="Horario preferente, enmarcado, etc.">
             </div>
+            <p class="checkout-policy-note">
+              Verifica tu dirección y código postal antes de pagar. Si cancelas antes de entregar el paquete a paquetería podemos anular la guía; una vez entregado a paquetería, el costo de envío no es reembolsable.
+            </p>
             <div id="checkout-error" class="form-error hidden"></div>
             <button type="submit" id="checkout-submit-btn" class="btn btn-gold btn-full">Confirmar pedido y continuar</button>
           </form>
@@ -711,6 +732,7 @@
           <div class="field">
             <label for="af-category">Categoría</label>
             <select id="af-category"></select>
+            <input id="af-category-new" type="text" class="hidden" placeholder="Nombre de la nueva categoría" maxlength="60" style="margin-top:6px">
           </div>
           <div class="field">
             <label for="af-status">Estado</label>
@@ -819,6 +841,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=7"></script>
+  <script src="/static/js/app.js?v=8"></script>
 </body>
 </html>

@@ -10,6 +10,7 @@
       require_login: false,
       shipping_flat_mxn: 0,
       shipping_insured_default: true,
+      auto_generate_label: true,
       categories: [],
       mercadopago_enabled: false,
       mercadopago_sandbox: true,
@@ -45,6 +46,7 @@
     manageTab: "overview",
     manageUsers: [],
     manageOrders: [],
+    manageCategories: [],
     editingUserId: null,
   };
 
@@ -315,7 +317,13 @@
     if (cats.includes(prevFilter)) filterSel.value = prevFilter;
 
     const formSel = document.getElementById("af-category");
-    formSel.innerHTML = cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    const prevForm = formSel.value;
+    formSel.innerHTML =
+      cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("") +
+      `<option value="__new__">+ Nueva categoría…</option>`;
+    if (prevForm && (cats.includes(prevForm) || prevForm === "__new__")) {
+      formSel.value = prevForm;
+    }
   }
 
   function showAuthGate(defaultTab = "login") {
@@ -1270,11 +1278,14 @@
 
     const canGenerateLabel =
       allowManage &&
-      !order.label_url &&
+      (!order.label_url || order.label_status === "cancelada") &&
+      order.status !== "cancelado" &&
       order.shipping_carrier &&
       order.shipping_service &&
       order.dest_postal_code &&
       state.config.envia_enabled;
+
+    const hasActiveLabel = Boolean(order.label_url && order.label_status !== "cancelada");
 
     return `
       <div class="order-card">
@@ -1334,14 +1345,23 @@
           <span>${esc(order.payment_method)}${(order.mp_payment_id || order.mp_preference_id) ? ` · MP #${esc(order.mp_payment_id || order.mp_preference_id)}` : ""} · ${esc(order.created_at)}</span>
         </div>
         ${
-          order.tracking_number || order.label_url
+          order.tracking_number || hasActiveLabel || order.label_status === "cancelada"
             ? `<div class="tracking-row">
-                <span>📦 Guía: <strong>${esc(order.tracking_number || "Generada")}</strong></span>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span>📦 Guía: <strong>${esc(order.tracking_number || "Generada")}</strong></span>
+                  ${order.label_status === "cancelada" ? `<span class="label-cancelled-badge">Guía cancelada (saldo devuelto a Envia)</span>` : ""}
+                </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  ${order.track_url ? `<a class="btn btn-outline btn-sm" href="${esc(order.track_url)}" target="_blank" rel="noopener noreferrer">Rastrear envío</a>` : ""}
-                  ${allowManage && order.label_url ? `<a class="btn btn-gold btn-sm" href="${esc(order.label_url)}" target="_blank" rel="noopener noreferrer">Descargar guía PDF</a>` : ""}
+                  ${order.track_url && hasActiveLabel ? `<a class="btn btn-outline btn-sm" href="${esc(order.track_url)}" target="_blank" rel="noopener noreferrer">Rastrear envío</a>` : ""}
+                  ${allowManage && hasActiveLabel ? `<a class="btn btn-gold btn-sm" href="${esc(order.label_url)}" target="_blank" rel="noopener noreferrer">Descargar guía PDF</a>` : ""}
+                  ${allowManage && hasActiveLabel ? `<button class="btn btn-danger btn-sm" data-cancel-label="${order.id}" data-cancel-code="${esc(order.order_code)}">Cancelar guía</button>` : ""}
                 </div>
                </div>`
+            : ""
+        }
+        ${
+          allowManage && order.label_error
+            ? `<div class="label-error-banner">⚠ Envia.com: ${esc(order.label_error)}</div>`
             : ""
         }
       </div>`;
@@ -1363,7 +1383,10 @@
     });
 
     if (tab === "overview" || tab === "settings") await loadDashboardAndSettings();
-    if (tab === "artworks") renderManageArtworks();
+    if (tab === "artworks") {
+      renderManageArtworks();
+      await loadManageCategories();
+    }
     if (tab === "orders") await loadManageOrders();
     if (tab === "users" && isAdmin()) await loadAdminUsers();
   }
@@ -1420,9 +1443,43 @@
       document.getElementById("set-origin-state").value = orig.state || "";
       document.getElementById("set-shipping-insured-default").checked =
         Boolean(s.shipping_insured_default !== false);
+      document.getElementById("set-auto-generate-label").checked =
+        Boolean(s.auto_generate_label !== false);
     } catch (err) {
       toast(err.message, "error");
     }
+  }
+
+  async function loadManageCategories() {
+    try {
+      const res = await api("/api/manage/categories");
+      state.manageCategories = res.categories || [];
+      state.config.categories = state.manageCategories.map((c) => c.name);
+      fillCategorySelects();
+      renderRoomTabs();
+      renderManageCategories();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderManageCategories() {
+    const wrap = document.getElementById("manage-categories-list");
+    if (!wrap) return;
+    if (!state.manageCategories.length) {
+      wrap.innerHTML = `<span class="muted">Sin categorías registradas.</span>`;
+      return;
+    }
+    wrap.innerHTML = state.manageCategories
+      .map(
+        (c) => `
+        <span class="category-chip">
+          <span>${esc(c.name)}</span>
+          <span class="category-chip-count">(${c.artwork_count})</span>
+          <button type="button" class="category-chip-del" data-del-cat="${c.id}" data-del-cat-name="${esc(c.name)}" title="Eliminar categoría" aria-label="Eliminar ${esc(c.name)}">&times;</button>
+        </span>`
+      )
+      .join("");
   }
 
   function renderManageArtworks() {
@@ -1467,6 +1524,12 @@
     document.getElementById("af-dimensions").value = art ? art.dimensions : "";
     document.getElementById("af-price").value = art ? art.price_mxn : "";
     document.getElementById("af-category").value = art ? art.category : (state.config.categories[0] || "");
+    const newCatInp = document.getElementById("af-category-new");
+    if (newCatInp) {
+      newCatInp.value = "";
+      newCatInp.classList.add("hidden");
+      newCatInp.required = false;
+    }
     document.getElementById("af-status").value = art ? art.status : "disponible";
     document.getElementById("af-price").required = (art ? art.status : "disponible") !== "exhibicion";
     document.getElementById("af-technique").value = art ? art.technique : "Óleo sobre lienzo";
@@ -1484,11 +1547,20 @@
     errEl.classList.add("hidden");
 
     const id = document.getElementById("af-id").value;
+    const catSelVal = document.getElementById("af-category").value;
+    const catNewInput = document.getElementById("af-category-new");
+    const finalCategory = catSelVal === "__new__" ? catNewInput.value.trim() : catSelVal;
+    if (catSelVal === "__new__" && finalCategory.length < 2) {
+      errEl.textContent = "Escribe el nombre de la nueva categoría (mínimo 2 caracteres).";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
     const fd = new FormData();
     fd.append("title", document.getElementById("af-title").value.trim());
     fd.append("dimensions", document.getElementById("af-dimensions").value.trim());
     fd.append("price_mxn", document.getElementById("af-price").value);
-    fd.append("category", document.getElementById("af-category").value);
+    fd.append("category", finalCategory);
     fd.append("status", document.getElementById("af-status").value);
     fd.append("technique", document.getElementById("af-technique").value.trim());
     fd.append("artist", document.getElementById("af-artist").value.trim());
@@ -1515,6 +1587,7 @@
       closeModal("artwork-form-modal");
       await loadArtworks();
       renderManageArtworks();
+      await loadManageCategories();
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
@@ -1576,6 +1649,7 @@
           origin_city: document.getElementById("set-origin-city").value.trim(),
           origin_state: document.getElementById("set-origin-state").value.trim().toUpperCase(),
           shipping_insured_default: document.getElementById("set-shipping-insured-default").checked,
+          auto_generate_label: document.getElementById("set-auto-generate-label").checked,
         },
       });
       state.config = { ...state.config, ...res.settings };
@@ -1922,6 +1996,43 @@
           .catch((err) => toast(err.message, "error"));
         return;
       }
+      const cancelLabelBtn = e.target.closest("[data-cancel-label]");
+      if (cancelLabelBtn) {
+        const oid = cancelLabelBtn.dataset.cancelLabel;
+        const code = cancelLabelBtn.dataset.cancelCode;
+        if (!confirm(`¿Cancelar la guía de Envia.com del pedido ${code}? Solo funciona si el paquete aún no ha sido escaneado por la paquetería.`)) {
+          return;
+        }
+        cancelLabelBtn.disabled = true;
+        cancelLabelBtn.textContent = "Cancelando…";
+        api(`/api/manage/orders/${oid}/cancel-label`, { method: "POST" })
+          .then(async () => {
+            toast("Guía cancelada en Envia.com (saldo devuelto a tu cuenta).", "success");
+            await loadManageOrders();
+          })
+          .catch(async (err) => {
+            toast(err.message, "error");
+            await loadManageOrders();
+          });
+        return;
+      }
+      const delCatBtn = e.target.closest("[data-del-cat]");
+      if (delCatBtn) {
+        const cid = delCatBtn.dataset.delCat;
+        const cname = delCatBtn.dataset.delCatName;
+        if (!confirm(`¿Eliminar la categoría “${cname}”?`)) return;
+        api(`/api/manage/categories/${cid}`, { method: "DELETE" })
+          .then(async (res) => {
+            state.manageCategories = res.categories || [];
+            state.config.categories = state.manageCategories.map((c) => c.name);
+            fillCategorySelects();
+            renderRoomTabs();
+            renderManageCategories();
+            toast(`Categoría “${cname}” eliminada.`, "success");
+          })
+          .catch((err) => toast(err.message, "error"));
+        return;
+      }
       const genLabelBtn = e.target.closest("[data-gen-label]");
       if (genLabelBtn) {
         const oid = genLabelBtn.dataset.genLabel;
@@ -2134,6 +2245,32 @@
     document.getElementById("af-status").addEventListener("change", (e) => {
       document.getElementById("af-price").required = e.target.value !== "exhibicion";
     });
+    document.getElementById("af-category").addEventListener("change", (e) => {
+      const inp = document.getElementById("af-category-new");
+      const isNew = e.target.value === "__new__";
+      inp.classList.toggle("hidden", !isNew);
+      inp.required = isNew;
+      if (isNew) inp.focus();
+      else inp.value = "";
+    });
+    document.getElementById("add-category-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("new-category-input");
+      const name = inp.value.trim();
+      if (!name) return;
+      try {
+        const res = await api("/api/manage/categories", { method: "POST", json: { name } });
+        inp.value = "";
+        state.manageCategories = res.categories || [];
+        state.config.categories = state.manageCategories.map((c) => c.name);
+        fillCategorySelects();
+        renderRoomTabs();
+        renderManageCategories();
+        toast(`Categoría “${res.category?.name || name}” agregada.`, "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
     document.getElementById("settings-form").addEventListener("submit", saveSettings);
     document.getElementById("scroll-to-room-btn").addEventListener("click", () => {
       document.getElementById("virtual-room-anchor").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2164,11 +2301,17 @@
       const sel = e.target.closest("[data-order-status]");
       if (!sel) return;
       try {
-        await api(`/api/manage/orders/${sel.dataset.orderStatus}`, {
+        const res = await api(`/api/manage/orders/${sel.dataset.orderStatus}`, {
           method: "PATCH",
           json: { status: sel.value },
         });
-        toast("Estado del pedido actualizado.", "success");
+        if (res.label_cancel_warning) {
+          toast(`Pedido cancelado, pero no se pudo anular la guía: ${res.label_cancel_warning}`, "error");
+        } else if (res.label_cancelled) {
+          toast("Pedido cancelado y guía anulada en Envia.com.", "success");
+        } else {
+          toast("Estado del pedido actualizado.", "success");
+        }
         await loadArtworks();
         await loadManageOrders();
       } catch (err) {

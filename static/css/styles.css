@@ -2418,6 +2418,124 @@ select optgroup {
   font-size: 12px;
 }
 
+.label-error-banner {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(217, 107, 107, 0.14);
+  border: 1px solid rgba(217, 107, 107, 0.4);
+  color: #f4a3a3;
+  font-size: 12px;
+}
+
+.label-cancelled-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(216, 168, 86, 0.14);
+  color: #ecc57a;
+  border: 1px solid rgba(216, 168, 86, 0.35);
+}
+
+.checkout-policy-note {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  background: rgba(201, 166, 107, 0.08);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+/* ---- Categories Manager ---- */
+.categories-manager {
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.categories-manager-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.categories-manager-head h3 {
+  margin: 0 0 3px;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.categories-manager-head p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.category-add-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.category-add-form .toolbar-input {
+  min-width: 220px;
+  width: auto;
+  padding: 7px 11px;
+  font-size: 12.5px;
+}
+
+.category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ivory);
+}
+
+.category-chip-count {
+  color: var(--gold-bright);
+  font-size: 11px;
+}
+
+.category-chip-del {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.category-chip-del:hover {
+  background: rgba(217, 107, 107, 0.28);
+  color: #ffb3b3;
+}
+
 .cart-success {
   text-align: center;
   padding: 36px 12px;

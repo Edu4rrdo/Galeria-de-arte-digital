@@ -353,3 +353,51 @@ def generate_shipping_label(
         "carrier": str(first.get("carrier") or carrier),
         "service": str(first.get("service") or service),
     }
+
+
+def cancel_shipping_label(carrier: str, tracking_number: str) -> dict:
+    """Anula una guía sin escanear en Envia.com y solicita el reembolso al saldo prepagado."""
+    if not is_envia_configured():
+        raise EnviaError("Envia.com no está configurado (falta ENVIA_API_KEY en .env).")
+    clean_carrier = str(carrier or "").strip().lower()
+    clean_tracking = str(tracking_number or "").strip()
+    if not clean_carrier or not clean_tracking:
+        raise EnviaError("Falta la paquetería o número de rastreo para cancelar la guía.")
+
+    payload = {
+        "carrier": clean_carrier,
+        "trackingNumber": clean_tracking,
+    }
+    try:
+        resp = requests.post(
+            f"{_api_base()}/ship/cancel/",
+            json=payload,
+            headers=_headers(),
+            timeout=20,
+        )
+    except requests.RequestException as exc:
+        raise EnviaError("No fue posible conectar con Envia.com para cancelar la guía.") from exc
+
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise EnviaError(f"Respuesta inesperada de Envia.com al cancelar ({resp.status_code}).") from exc
+
+    # Envia.com puede devolver HTTP 200 con meta == "error"
+    if resp.status_code not in (200, 201) or body.get("meta") == "error":
+        err = body.get("error") or {}
+        detail = err.get("message") or err.get("description") or ""
+        raise EnviaError(
+            f"Envia.com no pudo cancelar la guía. {detail}".strip()
+        )
+
+    data = body.get("data") or []
+    first = data[0] if isinstance(data, list) and data else (data if isinstance(data, dict) else {})
+    return {
+        "cancelled": True,
+        "carrier": clean_carrier,
+        "tracking_number": clean_tracking,
+        "balance_returned": bool(first.get("balanceReturned", True)),
+        "refunded_amount": round(float(first.get("refundedAmount") or 0), 2),
+        "balance_return_date": str(first.get("balanceReturnDate") or "").strip(),
+    }
