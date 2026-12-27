@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=10">
+  <link rel="stylesheet" href="/static/css/styles.css?v=11">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}">
   <!-- Toast Container -->
@@ -63,6 +63,46 @@
         </div>
         <div id="login-error" class="form-error hidden" role="alert"></div>
         <button type="submit" class="btn btn-gold btn-full">Entrar a la galería</button>
+        <button type="button" id="forgot-open-btn" class="auth-link-btn">¿Olvidaste tu contraseña?</button>
+      </form>
+
+      <form id="forgot-request-form" class="auth-form hidden" autocomplete="on">
+        <p class="otp-intro">
+          Ingresa tu usuario o correo electrónico y te enviaremos un código de 6 dígitos para crear una nueva contraseña.
+        </p>
+        <div class="field">
+          <label for="forgot-identifier">Usuario o correo registrado</label>
+          <input id="forgot-identifier" type="text" placeholder="tu_usuario o correo@ejemplo.com" required>
+        </div>
+        <div id="forgot-req-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="forgot-req-btn" class="btn btn-gold btn-full">Enviar código de recuperación</button>
+        <div class="otp-actions" style="justify-content:center">
+          <button type="button" id="forgot-back-login-btn" class="btn btn-ghost btn-sm">← Volver a iniciar sesión</button>
+        </div>
+      </form>
+
+      <form id="forgot-confirm-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          Si existe una cuenta para <strong id="forgot-id-display"></strong>, enviamos un código de 6 dígitos a su correo registrado.
+        </p>
+        <div class="field">
+          <label for="forgot-code">Código de 6 dígitos</label>
+          <input id="forgot-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div class="field">
+          <label for="forgot-new-password">Nueva contraseña (mín. 8 caracteres)</label>
+          <input id="forgot-new-password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
+        </div>
+        <div class="field">
+          <label for="forgot-confirm-password">Confirmar nueva contraseña</label>
+          <input id="forgot-confirm-password" type="password" minlength="8" placeholder="Repite la contraseña" required>
+        </div>
+        <div id="forgot-confirm-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="forgot-confirm-btn" class="btn btn-gold btn-full">Restablecer contraseña</button>
+        <div class="otp-actions">
+          <button type="button" id="forgot-resend-btn" class="btn btn-ghost btn-sm">Reenviar código</button>
+          <button type="button" id="forgot-change-id-btn" class="btn btn-ghost btn-sm">Cambiar correo</button>
+        </div>
       </form>
 
       <form id="register-form" class="auth-form hidden" autocomplete="on">
@@ -130,6 +170,7 @@
         <button class="nav-btn" data-nav="catalog">Catálogo &amp; Tienda</button>
         <button class="nav-btn" data-nav="orders" id="nav-orders-btn">Mis Pedidos</button>
         <button class="nav-btn hidden" data-nav="addresses" id="nav-addresses-btn">Mis Direcciones</button>
+        <button class="nav-btn hidden" data-nav="account" id="nav-account-btn">Mi Cuenta</button>
         <button class="nav-btn nav-btn-manage hidden" data-nav="manage" id="nav-manage-btn">Panel de Gestión</button>
       </nav>
 
@@ -337,6 +378,94 @@
           <button type="button" class="btn btn-gold btn-sm" id="new-address-btn">+ Agregar dirección</button>
         </div>
         <div id="addresses-list" class="addresses-grid"></div>
+      </section>
+
+      <!-- VISTA 3D: MI CUENTA -->
+      <section id="view-account" class="view">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">MI PERFIL</p>
+            <h2>Mi Cuenta</h2>
+          </div>
+        </div>
+
+        <div class="account-summary-bar">
+          <div>
+            <div class="account-summary-name" id="account-summary-name"></div>
+            <div class="muted" style="font-size:13px">
+              @<span id="account-summary-username"></span> · <span id="account-summary-email"></span>
+            </div>
+          </div>
+          <span class="role-badge" id="account-summary-role"></span>
+        </div>
+
+        <div class="account-grid">
+          <div class="account-card">
+            <h3>Nombre real</h3>
+            <p class="muted" style="font-size:12.5px;margin:0 0 14px">Este nombre se muestra en tu perfil y al preparar tus pedidos.</p>
+            <form id="account-profile-form">
+              <div class="field">
+                <label for="acc-full-name">Nombre completo</label>
+                <input id="acc-full-name" type="text" minlength="2" maxlength="80" required>
+              </div>
+              <div id="acc-profile-error" class="form-error hidden" role="alert"></div>
+              <button type="submit" id="acc-profile-btn" class="btn btn-gold">Guardar nombre</button>
+            </form>
+          </div>
+
+          <div class="account-card">
+            <h3>Correo electrónico</h3>
+            <p class="muted" style="font-size:12.5px;margin:0 0 14px">Te enviaremos un código de 6 dígitos al nuevo correo para verificarlo.</p>
+            <form id="account-email-form">
+              <div class="field">
+                <label for="acc-new-email">Nuevo correo electrónico</label>
+                <input id="acc-new-email" type="email" placeholder="nuevo@correo.com" required>
+              </div>
+              <div class="field">
+                <label for="acc-email-password">Tu contraseña actual</label>
+                <input id="acc-email-password" type="password" placeholder="••••••••" required>
+              </div>
+              <div id="acc-email-error" class="form-error hidden" role="alert"></div>
+              <button type="submit" id="acc-email-btn" class="btn btn-gold">Enviar código al nuevo correo</button>
+            </form>
+
+            <form id="account-email-verify-form" class="hidden" autocomplete="off">
+              <p class="otp-intro" style="text-align:left">
+                Enviamos un código de 6 dígitos a <strong id="acc-email-verify-display"></strong>. Ingresa el código para confirmar el cambio.
+              </p>
+              <div class="field">
+                <label for="acc-email-code">Código de 6 dígitos</label>
+                <input id="acc-email-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+              </div>
+              <div id="acc-email-verify-error" class="form-error hidden" role="alert"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="submit" id="acc-email-verify-btn" class="btn btn-gold">Confirmar correo</button>
+                <button type="button" id="acc-email-cancel-btn" class="btn btn-ghost">Cancelar</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="account-card">
+            <h3>Cambiar contraseña</h3>
+            <p class="muted" style="font-size:12.5px;margin:0 0 14px">Usa al menos 8 caracteres combinando letras y números.</p>
+            <form id="account-password-form">
+              <div class="field">
+                <label for="acc-cur-password">Contraseña actual</label>
+                <input id="acc-cur-password" type="password" placeholder="••••••••" required>
+              </div>
+              <div class="field">
+                <label for="acc-new-password">Nueva contraseña</label>
+                <input id="acc-new-password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
+              </div>
+              <div class="field">
+                <label for="acc-confirm-password">Confirmar nueva contraseña</label>
+                <input id="acc-confirm-password" type="password" minlength="8" placeholder="Repite la nueva contraseña" required>
+              </div>
+              <div id="acc-password-error" class="form-error hidden" role="alert"></div>
+              <button type="submit" id="acc-password-btn" class="btn btn-gold">Actualizar contraseña</button>
+            </form>
+          </div>
+        </div>
       </section>
 
       <!-- VISTA 3C: CARRITO COMPLETO -->
@@ -966,6 +1095,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=14"></script>
+  <script src="/static/js/app.js?v=15"></script>
 </body>
 </html>

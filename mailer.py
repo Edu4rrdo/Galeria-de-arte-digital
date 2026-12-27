@@ -395,6 +395,101 @@ def send_verification_email(
     _send_email(to_email, subject, text_body, html_body, gallery_name)
 
 
+def _build_otp_content(
+    full_name: str,
+    code: str,
+    gallery_name: str,
+    expires_minutes: int,
+    eyebrow: str,
+    subject_prefix: str,
+    intro_text: str,
+    ignore_text: str,
+) -> tuple[str, str, str]:
+    safe_gallery = html.escape(gallery_name)
+    safe_name = html.escape(full_name)
+    safe_code = html.escape(code)
+    safe_eyebrow = html.escape(eyebrow)
+    safe_intro = html.escape(intro_text)
+    safe_ignore = html.escape(ignore_text)
+    subject = f"{subject_prefix} ({code}) — {gallery_name}"
+
+    text_body = (
+        f"Hola {full_name},\n\n"
+        f"{intro_text}\n\n"
+        f"    {code}\n\n"
+        f"Este código expira en {expires_minutes} minutos.\n"
+        f"{ignore_text}\n"
+    )
+
+    html_body = f"""<!doctype html>
+<html lang="es">
+<body style="margin:0;padding:24px;background:#0d0c0b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f4efe6;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#161412;border:1px solid rgba(201,166,107,0.35);border-radius:14px;overflow:hidden;">
+    <tr>
+      <td style="padding:28px 32px;text-align:center;border-bottom:1px solid rgba(244,239,230,0.08);">
+        <div style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#c9a66b;margin-bottom:6px;">{safe_eyebrow}</div>
+        <div style="font-family:Georgia,'Times New Roman',serif;font-size:26px;color:#f4efe6;">{safe_gallery}</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px 32px;">
+        <p style="margin:0 0 14px;font-size:15px;color:#f4efe6;">Hola <strong>{safe_name}</strong>,</p>
+        <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#a69d8e;">{safe_intro}</p>
+        <div style="margin:0 auto 22px;padding:18px 24px;background:#0d0c0b;border:1px solid #c9a66b;border-radius:10px;text-align:center;font-size:34px;font-weight:700;letter-spacing:0.28em;color:#dfc088;font-family:Consolas,monospace;">
+          {safe_code}
+        </div>
+        <p style="margin:0 0 10px;font-size:13px;color:#a69d8e;text-align:center;">
+          Este código expira en <strong style="color:#f4efe6;">{expires_minutes} minutos</strong>.
+        </p>
+        <p style="margin:18px 0 0;font-size:12px;color:#80786c;text-align:center;">{safe_ignore}</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+    return subject, text_body, html_body
+
+
+def send_password_reset_email(
+    to_email: str,
+    full_name: str,
+    code: str,
+    gallery_name: str = "Galán Galería Digital",
+    expires_minutes: int = 15,
+) -> None:
+    subject, text_body, html_body = _build_otp_content(
+        full_name=full_name,
+        code=code,
+        gallery_name=gallery_name,
+        expires_minutes=expires_minutes,
+        eyebrow="Recuperación de contraseña",
+        subject_prefix="Código para restablecer tu contraseña",
+        intro_text="Recibimos una solicitud para restablecer tu contraseña. Usa el siguiente código de 6 dígitos:",
+        ignore_text="Si tú no solicitaste cambiar tu contraseña, ignora este correo; tu cuenta sigue segura.",
+    )
+    _send_email(to_email, subject, text_body, html_body, gallery_name)
+
+
+def send_email_change_code(
+    to_email: str,
+    full_name: str,
+    code: str,
+    gallery_name: str = "Galán Galería Digital",
+    expires_minutes: int = 15,
+) -> None:
+    subject, text_body, html_body = _build_otp_content(
+        full_name=full_name,
+        code=code,
+        gallery_name=gallery_name,
+        expires_minutes=expires_minutes,
+        eyebrow="Cambio de correo electrónico",
+        subject_prefix="Confirma tu nuevo correo",
+        intro_text="Usa el siguiente código de 6 dígitos para confirmar este correo en tu cuenta:",
+        ignore_text="Si tú no solicitaste este cambio, puedes ignorar este correo de forma segura.",
+    )
+    _send_email(to_email, subject, text_body, html_body, gallery_name)
+
+
 def send_order_notification_email(
     to_email: str,
     order: dict,

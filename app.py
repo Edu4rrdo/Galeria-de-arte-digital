@@ -40,7 +40,14 @@ from db import (
     unique_slug,
     utc_now,
 )
-from mailer import MailerError, is_email_configured, send_order_notification_email, send_verification_email
+from mailer import (
+    MailerError,
+    is_email_configured,
+    send_email_change_code,
+    send_order_notification_email,
+    send_password_reset_email,
+    send_verification_email,
+)
 from scripts.build_thumbs import ensure_variants
 
 Image.MAX_IMAGE_PIXELS = 40_000_000
@@ -1178,6 +1185,396 @@ def auth_register_resend():
 def auth_logout():
     session.clear()
     return jsonify({"ok": True})
+
+
+@app.route("/api/auth/password-reset/request", methods=["POST"])
+def password_reset_request():
+    if not is_email_configured():
+        return jsonify(
+            {
+                "error": "El envío de códigos por correo aún no está configurado en el servidor "
+                         "(falta configurar SMTP o RESEND_API_KEY en .env)."
+            }
+        ), 503
+
+    data = request.get_json(silent=True) or {}
+    identifier = str(data.get("identifier", "")).strip().lower()
+    if not identifier:
+        return jsonify({"error": "Ingresa tu usuario o correo electrónico registrado."}), 400
+
+    generic_resp = {
+        "ok": True,
+        "message": "Si existe una cuenta asociada, te enviamos un código de 6 dígitos a tu correo registrado.",
+        "cooldown_seconds": OTP_RESEND_COOLDOWN_SECONDS,
+    }
+
+    conn = get_conn()
+    try:
+        user = conn.execute(
+            """
+            SELECT id, username, email, full_name, is_active
+              FROM users
+             WHERE (LOWER(email) = ? OR LOWER(username) = ?) AND is_active = 1
+            """,
+            (identifier, identifier),
+        ).fetchone()
+        if user is None or not _clean_email(user["email"]) or user["email"].lower().endswith(".local"):
+            return jsonify(generic_resp), 200
+
+        now_dt = datetime.now(timezone.utc)
+        recent = conn.execute(
+            "SELECT created_at FROM password_resets WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
+        if recent is not None:
+            elapsed = (now_dt - _parse_utc(recent["created_at"])).total_seconds()
+            if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+                wait = int(OTP_RESEND_COOLDOWN_SECONDS - elapsed) + 1
+                return jsonify(
+                    {
+                        "error": f"Espera {wait} segundos antes de solicitar otro código.",
+                        "retry_after": wait,
+                    }
+                ), 429
+
+        code = f"{secrets.randbelow(1000000):06d}"
+        code_hash = _hash_otp(f"reset:{user['id']}", code)
+        now_str = _fmt_utc(now_dt)
+        expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
+        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
+        cur = conn.execute(
+            """
+            INSERT INTO password_resets (user_id, email, code_hash, attempts, expires_at, created_at)
+            VALUES (?, ?, ?, 0, ?, ?)
+            """,
+            (user["id"], user["email"], code_hash, expires_str, now_str),
+        )
+        reset_id = cur.lastrowid
+        conn.commit()
+
+        try:
+            send_password_reset_email(
+                to_email=user["email"],
+                full_name=user["full_name"],
+                code=code,
+                gallery_name=gallery_name,
+                expires_minutes=OTP_EXPIRES_MINUTES,
+            )
+        except MailerError as exc:
+            conn.execute("DELETE FROM password_resets WHERE id = ?", (reset_id,))
+            conn.commit()
+            return jsonify({"error": str(exc)}), 502
+
+        return jsonify(generic_resp), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/password-reset/confirm", methods=["POST"])
+def password_reset_confirm():
+    data = request.get_json(silent=True) or {}
+    identifier = str(data.get("identifier", "")).strip().lower()
+    code = str(data.get("code", "")).strip()
+    new_password = str(data.get("new_password", ""))
+
+    if not identifier:
+        return jsonify({"error": "Falta tu usuario o correo electrónico."}), 400
+    if not re.match(r"^\d{6}$", code):
+        return jsonify({"error": "Ingresa el código numérico de 6 dígitos."}), 400
+    if len(new_password) < 8:
+        return jsonify({"error": "La nueva contraseña debe tener al menos 8 caracteres."}), 400
+
+    conn = get_conn()
+    try:
+        user = conn.execute(
+            """
+            SELECT id, username, email, full_name, role, is_active, email_verified, created_at
+              FROM users
+             WHERE (LOWER(email) = ? OR LOWER(username) = ?) AND is_active = 1
+            """,
+            (identifier, identifier),
+        ).fetchone()
+        if user is None:
+            return jsonify({"error": "Código inválido o expirado."}), 400
+
+        pending = conn.execute(
+            "SELECT * FROM password_resets WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
+        if pending is None:
+            return jsonify({"error": "No hay una solicitud activa. Solicita un nuevo código."}), 404
+
+        now_dt = datetime.now(timezone.utc)
+        if now_dt > _parse_utc(pending["expires_at"]):
+            conn.execute("DELETE FROM password_resets WHERE id = ?", (pending["id"],))
+            conn.commit()
+            return jsonify({"error": "El código expiró. Solicita uno nuevo."}), 410
+
+        if int(pending["attempts"]) >= OTP_MAX_ATTEMPTS:
+            conn.execute("DELETE FROM password_resets WHERE id = ?", (pending["id"],))
+            conn.commit()
+            return jsonify({"error": "Demasiados intentos fallidos. Solicita un nuevo código."}), 429
+
+        provided_hash = _hash_otp(f"reset:{user['id']}", code)
+        if not hmac.compare_digest(pending["code_hash"], provided_hash):
+            new_attempts = int(pending["attempts"]) + 1
+            if new_attempts >= OTP_MAX_ATTEMPTS:
+                conn.execute("DELETE FROM password_resets WHERE id = ?", (pending["id"],))
+                conn.commit()
+                return jsonify({"error": "Demasiados intentos fallidos. Solicita un nuevo código."}), 429
+            conn.execute(
+                "UPDATE password_resets SET attempts = ? WHERE id = ?",
+                (new_attempts, pending["id"]),
+            )
+            conn.commit()
+            remaining = OTP_MAX_ATTEMPTS - new_attempts
+            return jsonify({"error": f"Código incorrecto. Te quedan {remaining} intento(s)."}), 400
+
+        new_hash = generate_password_hash(new_password, method="scrypt")
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user["id"]))
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
+        conn.commit()
+
+        session.clear()
+        session["user_id"] = user["id"]
+        return jsonify({"authenticated": True, "user": _serialize_user(user)}), 200
+    finally:
+        conn.close()
+
+
+# ---- Mi Cuenta (perfil, correo y contraseña del usuario autenticado) ----
+
+@app.route("/api/account/profile", methods=["PATCH"])
+@require_auth
+def account_update_profile():
+    data = request.get_json(silent=True) or {}
+    full_name = re.sub(r"\s+", " ", str(data.get("full_name") or "").strip())
+    if len(full_name) < 2 or len(full_name) > 80:
+        return jsonify({"error": "El nombre real debe tener entre 2 y 80 caracteres."}), 400
+
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        conn.execute("UPDATE users SET full_name = ? WHERE id = ?", (full_name, user["id"]))
+        conn.commit()
+        updated = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+            "FROM users WHERE id = ?",
+            (user["id"],),
+        ).fetchone()
+        return jsonify({"user": _serialize_user(updated)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/email/request", methods=["POST"])
+@require_auth
+def account_email_request():
+    data = request.get_json(silent=True) or {}
+    new_email = str(data.get("new_email") or "").strip().lower()
+    current_password = str(data.get("current_password") or "")
+
+    if not _clean_email(new_email):
+        return jsonify({"error": "Ingresa un correo electrónico válido."}), 400
+    if not current_password:
+        return jsonify({"error": "Ingresa tu contraseña actual para confirmar el cambio."}), 400
+
+    conn = get_conn()
+    try:
+        session_user = _current_user(conn)
+        user_row = conn.execute(
+            "SELECT id, username, email, full_name, role, password_hash, is_active, email_verified, created_at "
+            "FROM users WHERE id = ?",
+            (session_user["id"],),
+        ).fetchone()
+        if not check_password_hash(user_row["password_hash"], current_password):
+            return jsonify({"error": "La contraseña actual es incorrecta."}), 401
+        if new_email == user_row["email"].strip().lower():
+            return jsonify({"error": "El nuevo correo debe ser diferente al actual."}), 400
+
+        taken = conn.execute(
+            "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
+            (new_email, user_row["id"]),
+        ).fetchone()
+        if taken is not None:
+            return jsonify({"error": "Ese correo electrónico ya está registrado en otra cuenta."}), 409
+
+        if not is_email_configured():
+            conn.execute(
+                "UPDATE users SET email = ?, email_verified = 0 WHERE id = ?",
+                (new_email, user_row["id"]),
+            )
+            conn.commit()
+            updated = conn.execute(
+                "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+                "FROM users WHERE id = ?",
+                (user_row["id"],),
+            ).fetchone()
+            return jsonify({"verification_required": False, "user": _serialize_user(updated)}), 200
+
+        now_dt = datetime.now(timezone.utc)
+        recent = conn.execute(
+            "SELECT created_at FROM email_change_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user_row["id"],),
+        ).fetchone()
+        if recent is not None:
+            elapsed = (now_dt - _parse_utc(recent["created_at"])).total_seconds()
+            if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+                wait = int(OTP_RESEND_COOLDOWN_SECONDS - elapsed) + 1
+                return jsonify(
+                    {
+                        "error": f"Espera {wait} segundos antes de solicitar otro código.",
+                        "retry_after": wait,
+                    }
+                ), 429
+
+        code = f"{secrets.randbelow(1000000):06d}"
+        code_hash = _hash_otp(f"emailchg:{user_row['id']}:{new_email}", code)
+        now_str = _fmt_utc(now_dt)
+        expires_str = _fmt_utc(now_dt + timedelta(minutes=OTP_EXPIRES_MINUTES))
+        gallery_name = get_setting(conn, "gallery_name", "Galán Galería Digital")
+
+        conn.execute("DELETE FROM email_change_requests WHERE user_id = ?", (user_row["id"],))
+        cur = conn.execute(
+            """
+            INSERT INTO email_change_requests (user_id, new_email, code_hash, attempts, expires_at, created_at)
+            VALUES (?, ?, ?, 0, ?, ?)
+            """,
+            (user_row["id"], new_email, code_hash, expires_str, now_str),
+        )
+        req_id = cur.lastrowid
+        conn.commit()
+
+        try:
+            send_email_change_code(
+                to_email=new_email,
+                full_name=user_row["full_name"],
+                code=code,
+                gallery_name=gallery_name,
+                expires_minutes=OTP_EXPIRES_MINUTES,
+            )
+        except MailerError as exc:
+            conn.execute("DELETE FROM email_change_requests WHERE id = ?", (req_id,))
+            conn.commit()
+            return jsonify({"error": str(exc)}), 502
+
+        return jsonify(
+            {
+                "verification_required": True,
+                "new_email": new_email,
+                "cooldown_seconds": OTP_RESEND_COOLDOWN_SECONDS,
+            }
+        ), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/email/confirm", methods=["POST"])
+@require_auth
+def account_email_confirm():
+    data = request.get_json(silent=True) or {}
+    code = str(data.get("code") or "").strip()
+    if not re.match(r"^\d{6}$", code):
+        return jsonify({"error": "Ingresa el código numérico de 6 dígitos."}), 400
+
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        pending = conn.execute(
+            "SELECT * FROM email_change_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
+        if pending is None:
+            return jsonify({"error": "No hay un cambio de correo pendiente."}), 404
+
+        now_dt = datetime.now(timezone.utc)
+        if now_dt > _parse_utc(pending["expires_at"]):
+            conn.execute("DELETE FROM email_change_requests WHERE id = ?", (pending["id"],))
+            conn.commit()
+            return jsonify({"error": "El código expiró. Solicita el cambio nuevamente."}), 410
+
+        if int(pending["attempts"]) >= OTP_MAX_ATTEMPTS:
+            conn.execute("DELETE FROM email_change_requests WHERE id = ?", (pending["id"],))
+            conn.commit()
+            return jsonify({"error": "Demasiados intentos fallidos. Solicita un nuevo código."}), 429
+
+        provided_hash = _hash_otp(f"emailchg:{user['id']}:{pending['new_email']}", code)
+        if not hmac.compare_digest(pending["code_hash"], provided_hash):
+            new_attempts = int(pending["attempts"]) + 1
+            if new_attempts >= OTP_MAX_ATTEMPTS:
+                conn.execute("DELETE FROM email_change_requests WHERE id = ?", (pending["id"],))
+                conn.commit()
+                return jsonify({"error": "Demasiados intentos fallidos. Solicita un nuevo código."}), 429
+            conn.execute(
+                "UPDATE email_change_requests SET attempts = ? WHERE id = ?",
+                (new_attempts, pending["id"]),
+            )
+            conn.commit()
+            remaining = OTP_MAX_ATTEMPTS - new_attempts
+            return jsonify({"error": f"Código incorrecto. Te quedan {remaining} intento(s)."}), 400
+
+        taken = conn.execute(
+            "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
+            (pending["new_email"].lower(), user["id"]),
+        ).fetchone()
+        if taken is not None:
+            conn.execute("DELETE FROM email_change_requests WHERE id = ?", (pending["id"],))
+            conn.commit()
+            return jsonify({"error": "Ese correo ya fue registrado por otra cuenta."}), 409
+
+        conn.execute(
+            "UPDATE users SET email = ?, email_verified = 1 WHERE id = ?",
+            (pending["new_email"], user["id"]),
+        )
+        conn.execute("DELETE FROM email_change_requests WHERE user_id = ?", (user["id"],))
+        conn.commit()
+
+        updated = conn.execute(
+            "SELECT id, username, email, full_name, role, is_active, email_verified, created_at "
+            "FROM users WHERE id = ?",
+            (user["id"],),
+        ).fetchone()
+        return jsonify({"user": _serialize_user(updated)}), 200
+    finally:
+        conn.close()
+
+
+@app.route("/api/account/password", methods=["POST"])
+@require_auth
+def account_change_password():
+    data = request.get_json(silent=True) or {}
+    current_password = str(data.get("current_password") or "")
+    new_password = str(data.get("new_password") or "")
+    confirm_password = str(data.get("confirm_password") or "")
+
+    if not current_password:
+        return jsonify({"error": "Ingresa tu contraseña actual."}), 400
+    if len(new_password) < 8:
+        return jsonify({"error": "La nueva contraseña debe tener al menos 8 caracteres."}), 400
+    if new_password != confirm_password:
+        return jsonify({"error": "La confirmación de la nueva contraseña no coincide."}), 400
+    if new_password == current_password:
+        return jsonify({"error": "La nueva contraseña debe ser diferente a la actual."}), 400
+
+    conn = get_conn()
+    try:
+        session_user = _current_user(conn)
+        user_row = conn.execute(
+            "SELECT id, password_hash FROM users WHERE id = ?",
+            (session_user["id"],),
+        ).fetchone()
+        if not check_password_hash(user_row["password_hash"], current_password):
+            return jsonify({"error": "La contraseña actual es incorrecta."}), 401
+
+        new_hash = generate_password_hash(new_password, method="scrypt")
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_row["id"]))
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_row["id"],))
+        conn.commit()
+        return jsonify({"ok": True}), 200
+    finally:
+        conn.close()
 
 
 @app.route("/api/artworks")

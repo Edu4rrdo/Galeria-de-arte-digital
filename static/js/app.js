@@ -36,6 +36,10 @@
     pendingVerifyEmail: "",
     resendTimer: null,
     resendCountdown: 0,
+    forgotIdentifier: "",
+    forgotTimer: null,
+    forgotCountdown: 0,
+    pendingEmailChange: "",
     postAuthAction: null,
     modalZoom: 1,
     lbZoom: 1,
@@ -482,6 +486,61 @@
     document.getElementById("login-form").classList.toggle("hidden", mode !== "login");
     document.getElementById("register-form").classList.toggle("hidden", mode !== "register");
     document.getElementById("verify-form").classList.add("hidden");
+    document.getElementById("forgot-request-form").classList.add("hidden");
+    document.getElementById("forgot-confirm-form").classList.add("hidden");
+  }
+
+  function showForgotRequest() {
+    document.querySelectorAll(".auth-tab").forEach((t) => t.classList.remove("active"));
+    document.getElementById("login-form").classList.add("hidden");
+    document.getElementById("register-form").classList.add("hidden");
+    document.getElementById("verify-form").classList.add("hidden");
+    document.getElementById("forgot-confirm-form").classList.add("hidden");
+    document.getElementById("forgot-req-error").classList.add("hidden");
+    const loginId = document.getElementById("login-identifier").value.trim();
+    const forgotInp = document.getElementById("forgot-identifier");
+    if (loginId && !forgotInp.value) forgotInp.value = loginId;
+    document.getElementById("forgot-request-form").classList.remove("hidden");
+    forgotInp.focus();
+  }
+
+  function showForgotConfirm(identifier, cooldownSeconds = 60) {
+    state.forgotIdentifier = identifier;
+    document.getElementById("forgot-id-display").textContent = identifier;
+    document.getElementById("forgot-code").value = "";
+    document.getElementById("forgot-new-password").value = "";
+    document.getElementById("forgot-confirm-password").value = "";
+    document.getElementById("forgot-confirm-error").classList.add("hidden");
+    document.getElementById("forgot-request-form").classList.add("hidden");
+    document.getElementById("forgot-confirm-form").classList.remove("hidden");
+    startForgotCooldown(cooldownSeconds);
+    document.getElementById("forgot-code").focus();
+  }
+
+  function startForgotCooldown(seconds) {
+    if (state.forgotTimer) clearInterval(state.forgotTimer);
+    state.forgotCountdown = Math.max(0, Number(seconds || 0));
+    const btn = document.getElementById("forgot-resend-btn");
+    const render = () => {
+      if (state.forgotCountdown > 0) {
+        btn.disabled = true;
+        btn.textContent = `Reenviar (${state.forgotCountdown}s)`;
+      } else {
+        btn.disabled = false;
+        btn.textContent = "Reenviar código";
+        if (state.forgotTimer) {
+          clearInterval(state.forgotTimer);
+          state.forgotTimer = null;
+        }
+      }
+    };
+    render();
+    if (state.forgotCountdown > 0) {
+      state.forgotTimer = setInterval(() => {
+        state.forgotCountdown -= 1;
+        render();
+      }, 1000);
+    }
   }
 
   function showVerifyStep(email, cooldownSeconds = 60) {
@@ -534,6 +593,7 @@
     const manageBtn = document.getElementById("nav-manage-btn");
     const ordersBtn = document.getElementById("nav-orders-btn");
     const addressesBtn = document.getElementById("nav-addresses-btn");
+    const accountBtn = document.getElementById("nav-account-btn");
     const usersTab = document.getElementById("manage-users-tab");
 
     if (state.user) {
@@ -544,6 +604,7 @@
       loginOpenBtn.classList.add("hidden");
       ordersBtn.classList.remove("hidden");
       if (addressesBtn) addressesBtn.classList.remove("hidden");
+      if (accountBtn) accountBtn.classList.remove("hidden");
       manageBtn.classList.toggle("hidden", !isManager());
       usersTab.classList.toggle("hidden", !isAdmin());
     } else {
@@ -552,6 +613,7 @@
       loginOpenBtn.classList.remove("hidden");
       ordersBtn.classList.add("hidden");
       if (addressesBtn) addressesBtn.classList.add("hidden");
+      if (accountBtn) accountBtn.classList.add("hidden");
       manageBtn.classList.add("hidden");
       usersTab.classList.add("hidden");
     }
@@ -574,7 +636,7 @@
   // ---- Navigation ----
   function switchView(viewName) {
     if (viewName === "manage" && !isManager()) viewName = "gallery";
-    if (["orders", "addresses", "cart"].includes(viewName) && !state.user) {
+    if (["orders", "addresses", "account", "cart"].includes(viewName) && !state.user) {
       state.postAuthAction = viewName === "cart" ? { type: "openCart" } : { type: "view", viewName };
       showAuthGate("login");
       return;
@@ -613,6 +675,7 @@
       }).catch(() => {});
     }
     if (viewName === "manage") loadManageView();
+    if (viewName === "account") renderAccountView();
     if (typeof window.scrollTo === "function" && window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -1016,6 +1079,28 @@
       }
     } catch (err) {
       toast(err.message, "error");
+    }
+  }
+
+  // ---- Mi Cuenta ----
+  function renderAccountView() {
+    if (!state.user) return;
+    document.getElementById("account-summary-name").textContent = state.user.full_name;
+    document.getElementById("account-summary-username").textContent = state.user.username;
+    document.getElementById("account-summary-email").textContent = state.user.email;
+    document.getElementById("account-summary-role").textContent = state.user.role_label;
+
+    document.getElementById("acc-full-name").value = state.user.full_name;
+    document.getElementById("acc-profile-error").classList.add("hidden");
+    document.getElementById("acc-email-error").classList.add("hidden");
+    document.getElementById("acc-email-verify-error").classList.add("hidden");
+    document.getElementById("acc-password-error").classList.add("hidden");
+
+    const showVerify = Boolean(state.pendingEmailChange);
+    document.getElementById("account-email-form").classList.toggle("hidden", showVerify);
+    document.getElementById("account-email-verify-form").classList.toggle("hidden", !showVerify);
+    if (showVerify) {
+      document.getElementById("acc-email-verify-display").textContent = state.pendingEmailChange;
     }
   }
 
@@ -2147,6 +2232,202 @@
     document.getElementById("verify-code").addEventListener("input", (e) => {
       e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
     });
+    document.getElementById("forgot-code").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
+    });
+    document.getElementById("acc-email-code").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
+    });
+
+    // Forgot password flow
+    document.getElementById("forgot-open-btn").addEventListener("click", showForgotRequest);
+    document.getElementById("forgot-back-login-btn").addEventListener("click", () => setAuthTab("login"));
+    document.getElementById("forgot-change-id-btn").addEventListener("click", showForgotRequest);
+
+    document.getElementById("forgot-request-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("forgot-req-error");
+      const btn = document.getElementById("forgot-req-btn");
+      errEl.classList.add("hidden");
+      const identifier = document.getElementById("forgot-identifier").value.trim();
+      btn.disabled = true;
+      btn.textContent = "Enviando código…";
+      try {
+        const res = await api("/api/auth/password-reset/request", {
+          method: "POST",
+          json: { identifier },
+        });
+        toast(res.message || "Revisa tu correo para el código de recuperación.", "success");
+        showForgotConfirm(identifier, res.cooldown_seconds || 60);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Enviar código de recuperación";
+      }
+    });
+
+    document.getElementById("forgot-resend-btn").addEventListener("click", async () => {
+      const errEl = document.getElementById("forgot-confirm-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/auth/password-reset/request", {
+          method: "POST",
+          json: { identifier: state.forgotIdentifier },
+        });
+        startForgotCooldown(res.cooldown_seconds || 60);
+        toast("Enviamos un nuevo código si existe una cuenta asociada.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+        if (err.status === 429) startForgotCooldown(30);
+      }
+    });
+
+    document.getElementById("forgot-confirm-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("forgot-confirm-error");
+      const btn = document.getElementById("forgot-confirm-btn");
+      errEl.classList.add("hidden");
+      const code = document.getElementById("forgot-code").value.trim();
+      const newPassword = document.getElementById("forgot-new-password").value;
+      const confirmPassword = document.getElementById("forgot-confirm-password").value;
+      if (newPassword !== confirmPassword) {
+        errEl.textContent = "Las contraseñas no coinciden.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Actualizando…";
+      try {
+        const res = await api("/api/auth/password-reset/confirm", {
+          method: "POST",
+          json: {
+            identifier: state.forgotIdentifier,
+            code,
+            new_password: newPassword,
+          },
+        });
+        state.user = res.user;
+        state.forgotIdentifier = "";
+        await completeAuthFlow("Contraseña actualizada. ¡Bienvenido de nuevo!");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Restablecer contraseña";
+      }
+    });
+
+    // Mi Cuenta forms
+    document.getElementById("user-pill").addEventListener("click", () => {
+      if (state.user) switchView("account");
+    });
+    document.getElementById("account-profile-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("acc-profile-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/account/profile", {
+          method: "PATCH",
+          json: { full_name: document.getElementById("acc-full-name").value.trim() },
+        });
+        state.user = res.user;
+        syncAuthUI();
+        renderAccountView();
+        toast("Nombre actualizado correctamente.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    document.getElementById("account-email-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("acc-email-error");
+      const btn = document.getElementById("acc-email-btn");
+      errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Enviando código…";
+      try {
+        const newEmail = document.getElementById("acc-new-email").value.trim();
+        const res = await api("/api/account/email/request", {
+          method: "POST",
+          json: {
+            new_email: newEmail,
+            current_password: document.getElementById("acc-email-password").value,
+          },
+        });
+        if (res.verification_required) {
+          state.pendingEmailChange = res.new_email || newEmail;
+          document.getElementById("acc-email-code").value = "";
+          document.getElementById("acc-email-password").value = "";
+          renderAccountView();
+          toast("Te enviamos un código de 6 dígitos al nuevo correo.", "success");
+          document.getElementById("acc-email-code").focus();
+        } else if (res.user) {
+          state.user = res.user;
+          document.getElementById("account-email-form").reset();
+          renderAccountView();
+          toast("Correo actualizado correctamente.", "success");
+        }
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Enviar código al nuevo correo";
+      }
+    });
+
+    document.getElementById("account-email-verify-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("acc-email-verify-error");
+      errEl.classList.add("hidden");
+      try {
+        const res = await api("/api/account/email/confirm", {
+          method: "POST",
+          json: { code: document.getElementById("acc-email-code").value.trim() },
+        });
+        state.user = res.user;
+        state.pendingEmailChange = "";
+        document.getElementById("account-email-form").reset();
+        renderAccountView();
+        toast("Correo electrónico actualizado y verificado.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    document.getElementById("acc-email-cancel-btn").addEventListener("click", () => {
+      state.pendingEmailChange = "";
+      document.getElementById("acc-email-code").value = "";
+      renderAccountView();
+    });
+
+    document.getElementById("account-password-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("acc-password-error");
+      errEl.classList.add("hidden");
+      try {
+        await api("/api/account/password", {
+          method: "POST",
+          json: {
+            current_password: document.getElementById("acc-cur-password").value,
+            new_password: document.getElementById("acc-new-password").value,
+            confirm_password: document.getElementById("acc-confirm-password").value,
+          },
+        });
+        document.getElementById("account-password-form").reset();
+        toast("Contraseña actualizada correctamente.", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
 
     // Logout & Login button
     document.getElementById("logout-btn").addEventListener("click", async () => {
@@ -2158,6 +2439,8 @@
       state.shippingRates = [];
       state.selectedRate = null;
       state.lastQuotedKey = "";
+      state.pendingEmailChange = "";
+      state.forgotIdentifier = "";
       syncAuthUI();
       if (state.config.require_login) {
         state.artworks = [];
