@@ -1848,7 +1848,10 @@ select optgroup {
 }
 
 .modal-wide {
-  max-width: 1020px;
+  width: 96vw;
+  max-width: 1400px;
+  max-height: 95vh;
+  padding: 22px 26px;
 }
 
 .modal-panel h3 {
@@ -1869,6 +1872,7 @@ select optgroup {
   color: var(--ivory);
   font-size: 22px;
   line-height: 1;
+  user-select: none;
 }
 
 .modal-close.static {
@@ -1890,8 +1894,8 @@ select optgroup {
 /* ---- Artwork Detail Modal ---- */
 .art-detail-grid {
   display: grid;
-  grid-template-columns: 1.25fr 0.9fr;
-  gap: 28px;
+  grid-template-columns: minmax(0, 1.75fr) minmax(320px, 0.72fr);
+  gap: 26px;
   align-items: start;
 }
 
@@ -1911,6 +1915,7 @@ select optgroup {
   padding: 6px 14px;
   border-radius: 999px;
   font-size: 12px;
+  user-select: none;
 }
 
 .mode-tab.active {
@@ -1927,14 +1932,15 @@ select optgroup {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 360px;
+  min-height: 460px;
+  height: min(78vh, 760px);
 }
 
 .zoom-stage {
   width: 100%;
   height: 100%;
-  min-height: 360px;
-  max-height: 540px;
+  min-height: 460px;
+  max-height: min(78vh, 760px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1949,8 +1955,10 @@ select optgroup {
 }
 
 .zoom-stage img {
-  max-height: 520px;
+  max-height: min(76vh, 740px);
+  max-width: 100%;
   width: auto;
+  height: auto;
   object-fit: contain;
   transform-origin: center center;
   transition: transform 0.22s ease;
@@ -2979,6 +2987,15 @@ select optgroup {
   .artist-intro {
     grid-template-columns: 1fr;
   }
+  .detail-original-wrap,
+  .zoom-stage {
+    height: auto;
+    min-height: 360px;
+    max-height: 62vh;
+  }
+  .zoom-stage img {
+    max-height: 60vh;
+  }
   .art-detail-visual .visual-mode-tabs {
     margin-right: 48px;
   }
@@ -3314,13 +3331,22 @@ select optgroup {
     max-height: 92dvh;
     border-radius: 14px;
   }
+  #artwork-modal {
+    padding: 6px;
+  }
+  #artwork-modal .modal-panel {
+    width: 100%;
+    padding: 14px 12px;
+    max-height: 96dvh;
+  }
   .detail-original-wrap,
   .zoom-stage {
-    min-height: 230px;
-    max-height: 330px;
+    height: auto;
+    min-height: 280px;
+    max-height: 56dvh;
   }
   .zoom-stage img {
-    max-height: 310px;
+    max-height: 54dvh;
   }
   .zoom-hint {
     display: none;
