@@ -811,6 +811,7 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
         u for u in (
             (settings.get("social_facebook") or "").strip(),
             (settings.get("social_tiktok") or "").strip(),
+            (settings.get("social_youtube") or "").strip(),
         )
         if u and u.lower().startswith(("http://", "https://"))
     ]
@@ -1077,6 +1078,7 @@ def _serialize_social(settings: dict) -> dict:
     return {
         "facebook": (settings.get("social_facebook") or "").strip(),
         "tiktok": (settings.get("social_tiktok") or "").strip(),
+        "youtube": (settings.get("social_youtube") or "").strip(),
     }
 
 
@@ -4430,7 +4432,7 @@ def update_settings():
             updates["artist_quote"] = str(data["artist_quote"]).strip()[:240]
         if "artist_bio" in data:
             updates["artist_bio"] = str(data["artist_bio"]).strip()[:1500]
-        for social_key in ("social_facebook", "social_tiktok"):
+        for social_key in ("social_facebook", "social_tiktok", "social_youtube"):
             if social_key in data:
                 try:
                     updates[social_key] = _clean_social_url(data[social_key])

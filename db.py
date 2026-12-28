@@ -35,6 +35,7 @@ DEFAULT_SETTINGS = {
     "artist_photo": "",
     "social_facebook": "https://www.facebook.com/profile.php?id=100058661873718",
     "social_tiktok": "https://www.tiktok.com/@galan.arte",
+    "social_youtube": "https://www.youtube.com/@galanarte",
     "origin_name": "Galería Galán",
     "origin_phone": "2290000000",
     "origin_street": "Av. Independencia",

@@ -28,6 +28,7 @@
       social: {
         facebook: "https://www.facebook.com/profile.php?id=100058661873718",
         tiktok: "https://www.tiktok.com/@galan.arte",
+        youtube: "https://www.youtube.com/@galanarte",
       },
     },
     shippingRates: [],
@@ -297,7 +298,8 @@
     const social = state.config.social || {};
     const fbUrl = (social.facebook || "").trim();
     const ttUrl = (social.tiktok || "").trim();
-    const hasAny = Boolean(fbUrl || ttUrl);
+    const ytUrl = (social.youtube || "").trim();
+    const hasAny = Boolean(fbUrl || ttUrl || ytUrl);
 
     const row = document.getElementById("artist-social-row");
     if (row) row.classList.toggle("hidden", !hasAny);
@@ -307,6 +309,8 @@
       ["footer-social-fb", fbUrl],
       ["artist-social-tt", ttUrl],
       ["footer-social-tt", ttUrl],
+      ["artist-social-yt", ytUrl],
+      ["footer-social-yt", ytUrl],
     ].forEach(([id, url]) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -1882,6 +1886,7 @@
       const social = s.social || {};
       document.getElementById("set-social-facebook").value = social.facebook || "";
       document.getElementById("set-social-tiktok").value = social.tiktok || "";
+      document.getElementById("set-social-youtube").value = social.youtube || "";
       state.config.social = social;
       renderArtistIntro();
       renderSocialLinks();
@@ -2453,6 +2458,7 @@
           artist_bio: document.getElementById("set-artist-bio").value.trim(),
           social_facebook: document.getElementById("set-social-facebook").value.trim(),
           social_tiktok: document.getElementById("set-social-tiktok").value.trim(),
+          social_youtube: document.getElementById("set-social-youtube").value.trim(),
           origin_name: document.getElementById("set-origin-name").value.trim(),
           origin_phone: document.getElementById("set-origin-phone").value.trim(),
           origin_postal_code: document.getElementById("set-origin-cp").value.replace(/\D/g, ""),
