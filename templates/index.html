@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=22">
+  <link rel="stylesheet" href="/static/css/styles.css?v=23">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}" data-meta-pixel="{{ meta_pixel_id or '' }}" data-tiktok-pixel="{{ tiktok_pixel_id or '' }}">
   <!-- Toast Container -->
@@ -1078,22 +1078,21 @@
               <button type="button" class="zoom-btn" id="zoom-fullscreen-btn" title="Ver en pantalla completa" aria-label="Pantalla completa">⛶</button>
             </div>
           </div>
-          <p class="zoom-hint">Toca la imagen para acercar y mueve el cursor o desliza para explorar el detalle.</p>
+          <p class="zoom-hint" id="modal-zoom-hint">Toca la imagen para acercar y mueve el cursor o desliza para explorar el detalle.</p>
           <div id="detail-view-room" class="detail-room-wrap hidden">
-            <div class="mockup-wall">
-              <div class="mockup-spot"></div>
-              <div class="mockup-frame">
+            <div class="room-scene" id="room-scene">
+              <picture class="room-bg-picture">
+                <source srcset="/static/room-bg.webp?v=1" type="image/webp">
+                <img class="room-bg-img" src="/static/room-bg.jpg?v=1" alt="Sala contemporánea de referencia (sofá 2.20 m)" loading="lazy" decoding="async">
+              </picture>
+              <div class="room-art-hang" id="room-art-hang">
                 <img id="modal-room-img" src="" alt="">
+                <span class="room-dim-tag room-dim-w hidden" id="room-dim-w"></span>
+                <span class="room-dim-tag room-dim-h hidden" id="room-dim-h"></span>
               </div>
-              <div class="mockup-sofa">
-                <div class="sofa-back"></div>
-                <div class="sofa-seat"></div>
-                <div class="sofa-arm left"></div>
-                <div class="sofa-arm right"></div>
-              </div>
-              <div class="mockup-floor"></div>
+              <div class="room-scale-pill" id="room-scale-pill">Sofá de ref. 2.20 m</div>
             </div>
-            <p class="mockup-caption">Vista ilustrativa de proporción en pared de sala contemporánea.</p>
+            <p class="mockup-caption" id="room-scale-caption">Escala real aproximada en sala (sofá de referencia: 2.20 m).</p>
           </div>
         </div>
         <div class="art-detail-info">
@@ -1400,6 +1399,6 @@
   </div>
 
   <script src="/static/js/pixels.js?v=1"></script>
-  <script src="/static/js/app.js?v=25"></script>
+  <script src="/static/js/app.js?v=26"></script>
 </body>
 </html>

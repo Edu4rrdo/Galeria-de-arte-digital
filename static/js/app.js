@@ -963,6 +963,178 @@
       .join("");
   }
 
+  // ---- Real-scale living room preview ("Ver en ambiente") ----
+  // Calibración medida en static/room-bg.jpg (1500x1000, sofá 3 plazas = 220 cm).
+  const ROOM_CALIBRATION = {
+    sofaWidthCm: 220,
+    roomWidthCm: 410.45,
+    roomHeightCm: 273.63,
+    sofaCenterXPct: 50.07,
+    sofaTopFromBottomCm: 100.70,
+  };
+
+  function parseArtworkDimensionsCm(dimText, imgAspect = 1) {
+    const raw = String(dimText || "").toLowerCase().replace(/,/g, ".");
+    const ar = imgAspect > 0 && Number.isFinite(imgAspect) ? imgAspect : 1;
+
+    // 1. Trípticos / múltiples piezas (ej. "2 pzas 20 × 50 cm y centro 40 × 50 cm")
+    const hasPieces = /\b(pzas?|piezas?|tr[ií]ptico|d[ií]ptico)\b/.test(raw);
+    if (hasPieces) {
+      const pieceRe = /(?:(\d+)\s*(?:pzas?|piezas?)\s*(?:[a-z\s]{0,24})?)?(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(cm|m)?/gi;
+      let totalW = 0;
+      let maxH = 0;
+      let totalPieces = 0;
+      let m;
+      while ((m = pieceRe.exec(raw)) !== null) {
+        const count = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+        let a = parseFloat(m[2]);
+        let b = parseFloat(m[3]);
+        const unit = m[4] || "";
+        const isMeters = unit === "m" || (!unit && raw.includes(" m") && a <= 4 && b <= 4);
+        if (isMeters) {
+          a *= 100;
+          b *= 100;
+        }
+        if (a > 0 && b > 0) {
+          const pw = Math.min(a, b);
+          const ph = Math.max(a, b);
+          totalW += pw * count;
+          maxH = Math.max(maxH, ph);
+          totalPieces += count;
+        }
+      }
+      if (totalW > 0 && maxH > 0) {
+        const gapCm = totalPieces > 1 ? (totalPieces - 1) * 3 : 0;
+        const wCm = totalW + gapCm;
+        return {
+          widthCm: wCm,
+          heightCm: maxH,
+          estimated: false,
+          label: `${Math.round(wCm)} × ${Math.round(maxH)} cm (conjunto)`,
+        };
+      }
+    }
+
+    // 2. Dimensiones estándar (ej. "78 × 88 cm", "1.00 × 1.50 m", "0.70 × 1.50 m")
+    const std = raw.match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(cm|m)?/i);
+    if (std) {
+      let a = parseFloat(std[1]);
+      let b = parseFloat(std[2]);
+      const unit = (std[3] || "").toLowerCase();
+      const assumeMeters = unit === "m" || (!unit && a <= 4 && b <= 4 && (std[1].includes(".") || std[2].includes(".")));
+      if (assumeMeters) {
+        a *= 100;
+        b *= 100;
+      }
+      if (a > 0 && b > 0) {
+        const shortSide = Math.min(a, b);
+        const longSide = Math.max(a, b);
+        let widthCm;
+        let heightCm;
+        if (Math.abs(ar - 1) < 0.04) {
+          widthCm = a;
+          heightCm = b;
+        } else if (ar > 1) {
+          widthCm = longSide;
+          heightCm = shortSide;
+        } else {
+          widthCm = shortSide;
+          heightCm = longSide;
+        }
+        return {
+          widthCm,
+          heightCm,
+          estimated: false,
+          label: `${Math.round(widthCm)} × ${Math.round(heightCm)} cm`,
+        };
+      }
+    }
+
+    // 3. Fallback sin medidas numéricas (ej. "Formato galería")
+    const maxSide = 65;
+    const widthCm = ar >= 1 ? maxSide : maxSide * ar;
+    const heightCm = ar >= 1 ? maxSide / ar : maxSide;
+    return {
+      widthCm,
+      heightCm,
+      estimated: true,
+      label: `~${Math.round(widthCm)} × ${Math.round(heightCm)} cm`,
+    };
+  }
+
+  function applyRoomScale(art) {
+    const hangEl = document.getElementById("room-art-hang");
+    const imgEl = document.getElementById("modal-room-img");
+    const wTag = document.getElementById("room-dim-w");
+    const hTag = document.getElementById("room-dim-h");
+    const captionEl = document.getElementById("room-scale-caption");
+    if (!hangEl || !imgEl || !art) return;
+
+    const { roomWidthCm, roomHeightCm, sofaCenterXPct, sofaTopFromBottomCm } = ROOM_CALIBRATION;
+    const imgAspect =
+      imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0
+        ? imgEl.naturalWidth / imgEl.naturalHeight
+        : 0.8;
+
+    const dims = parseArtworkDimensionsCm(art.dimensions, imgAspect);
+
+    // Preserva el área física real sin deformar ni recortar la foto.
+    let renderH = Math.sqrt((dims.widthCm * dims.heightCm) / imgAspect);
+    let renderW = renderH * imgAspect;
+
+    const maxRenderH = roomHeightCm - sofaTopFromBottomCm - 20;
+    const maxRenderW = roomWidthCm * 0.86;
+    let clamped = false;
+    if (renderH > maxRenderH) {
+      const k = maxRenderH / renderH;
+      renderH *= k;
+      renderW *= k;
+      clamped = true;
+    }
+    if (renderW > maxRenderW) {
+      const k = maxRenderW / renderW;
+      renderH *= k;
+      renderW *= k;
+      clamped = true;
+    }
+
+    const widthPct = (renderW / roomWidthCm) * 100;
+    const heightPct = (renderH / roomHeightCm) * 100;
+
+    // Altura de galería sobre el sofá: centrada en la zona útil con margen mínimo 14 cm arriba del respaldo.
+    const wallSpanCm = roomHeightCm - sofaTopFromBottomCm;
+    let centerYCm = sofaTopFromBottomCm + wallSpanCm * 0.48;
+    let bottomCm = centerYCm - renderH / 2;
+    const minBottomCm = sofaTopFromBottomCm + 14;
+    const maxBottomCm = roomHeightCm - renderH - 10;
+    if (bottomCm < minBottomCm) bottomCm = minBottomCm;
+    if (bottomCm > maxBottomCm) bottomCm = Math.max(sofaTopFromBottomCm + 6, maxBottomCm);
+    const bottomPct = (bottomCm / roomHeightCm) * 100;
+
+    hangEl.style.left = `${sofaCenterXPct.toFixed(2)}%`;
+    hangEl.style.bottom = `${bottomPct.toFixed(2)}%`;
+    hangEl.style.width = `${widthPct.toFixed(2)}%`;
+    hangEl.style.height = `${heightPct.toFixed(2)}%`;
+
+    if (wTag) {
+      wTag.textContent = `${dims.estimated ? "~" : ""}${Math.round(dims.widthCm)} cm`;
+      wTag.classList.remove("hidden");
+    }
+    if (hTag) {
+      hTag.textContent = `${dims.estimated ? "~" : ""}${Math.round(dims.heightCm)} cm`;
+      hTag.classList.remove("hidden");
+    }
+    if (captionEl) {
+      if (dims.estimated) {
+        captionEl.textContent = `Proporción orientativa (${dims.label}) · Sofá de referencia: 2.20 m.`;
+      } else if (clamped) {
+        captionEl.textContent = `Obra ${dims.label} ajustada al encuadre · Sofá de referencia: 2.20 m.`;
+      } else {
+        captionEl.textContent = `Escala real · Obra ${dims.label} · Sofá de referencia: 2.20 m.`;
+      }
+    }
+  }
+
   // ---- Artwork Detail Modal ----
   function openArtworkDetail(artworkId) {
     const art = state.artworks.find((a) => a.id === artworkId);
@@ -972,9 +1144,18 @@
     document.getElementById("modal-art-img").src = art.detail_url || art.image_url;
     document.getElementById("modal-art-img").decoding = "async";
     document.getElementById("modal-art-img").alt = `${art.title} — obra original de ${art.artist}`;
-    document.getElementById("modal-room-img").src = art.thumb_url;
-    document.getElementById("modal-room-img").decoding = "async";
-    document.getElementById("modal-room-img").alt = `${art.title} en ambiente`;
+    const roomImg = document.getElementById("modal-room-img");
+    roomImg.decoding = "async";
+    roomImg.alt = `${art.title} en ambiente real`;
+    roomImg.onload = () => {
+      if (state.detailArtwork && state.detailArtwork.id === art.id) {
+        applyRoomScale(art);
+      }
+    };
+    roomImg.src = art.detail_url || art.thumb_url;
+    if (roomImg.complete && roomImg.naturalWidth > 0) {
+      applyRoomScale(art);
+    }
     document.getElementById("modal-art-category").textContent = art.category;
     const st = document.getElementById("modal-art-status");
     st.className = `status-badge ${art.status}`;
@@ -1136,7 +1317,12 @@
       t.classList.toggle("active", t.dataset.visualMode === mode);
     });
     document.getElementById("detail-view-original").classList.toggle("hidden", mode !== "original");
+    const zoomHint = document.getElementById("modal-zoom-hint");
+    if (zoomHint) zoomHint.classList.toggle("hidden", mode !== "original");
     document.getElementById("detail-view-room").classList.toggle("hidden", mode !== "room");
+    if (mode === "room" && state.detailArtwork) {
+      applyRoomScale(state.detailArtwork);
+    }
   }
 
   // ---- Favorites ----
