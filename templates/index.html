@@ -1081,6 +1081,7 @@
           <p class="zoom-hint" id="modal-zoom-hint">Toca la imagen para acercar y mueve el cursor o desliza para explorar el detalle.</p>
           <div id="detail-view-room" class="detail-room-wrap hidden">
             <div class="room-scene" id="room-scene">
+              <button type="button" class="modal-art-nav prev" id="modal-room-prev" aria-label="Obra anterior">‹</button>
               <picture class="room-bg-picture">
                 <source srcset="/static/room-bg.webp?v=1" type="image/webp">
                 <img class="room-bg-img" src="/static/room-bg.jpg?v=1" alt="Sala contemporánea de referencia (sofá 2.20 m)" loading="lazy" decoding="async">
@@ -1090,6 +1091,7 @@
                 <span class="room-dim-tag room-dim-w hidden" id="room-dim-w"></span>
                 <span class="room-dim-tag room-dim-h hidden" id="room-dim-h"></span>
               </div>
+              <button type="button" class="modal-art-nav next" id="modal-room-next" aria-label="Siguiente obra">›</button>
               <div class="room-scale-pill" id="room-scale-pill">Sofá de ref. 2.20 m</div>
             </div>
             <p class="mockup-caption" id="room-scale-caption">Escala real aproximada en sala (sofá de referencia: 2.20 m).</p>
@@ -1399,6 +1401,6 @@
   </div>
 
   <script src="/static/js/pixels.js?v=1"></script>
-  <script src="/static/js/app.js?v=26"></script>
+  <script src="/static/js/app.js?v=27"></script>
 </body>
 </html>

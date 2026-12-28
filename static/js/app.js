@@ -54,6 +54,7 @@
     wall: "obsidian",
     cart: loadCart(),
     detailArtwork: null,
+    detailVisualMode: "original",
     activeView: "gallery",
     manageTab: "overview",
     manageArtSubtab: "active",
@@ -1136,7 +1137,7 @@
   }
 
   // ---- Artwork Detail Modal ----
-  function openArtworkDetail(artworkId) {
+  function openArtworkDetail(artworkId, preserveMode = false) {
     const art = state.artworks.find((a) => a.id === artworkId);
     if (!art) return;
     state.detailArtwork = art;
@@ -1192,7 +1193,7 @@
     document.getElementById("modal-art-fav-btn").textContent =
       art.is_favorite ? "Quitar de favoritos" : "Guardar favorito";
 
-    setDetailVisualMode("original");
+    setDetailVisualMode(preserveMode ? (state.detailVisualMode || "original") : "original");
     setModalZoom(1);
     openModal("artwork-modal");
     window.GalanPixels?.viewContent(art);
@@ -1308,10 +1309,11 @@
     const list = pool.length ? pool : state.artworks;
     const idx = list.findIndex((a) => a.id === state.detailArtwork.id);
     const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
-    openArtworkDetail(list[nextIdx].id);
+    openArtworkDetail(list[nextIdx].id, true);
   }
 
   function setDetailVisualMode(mode) {
+    state.detailVisualMode = mode === "room" ? "room" : "original";
     if (mode !== "original") setModalZoom(1);
     document.querySelectorAll(".mode-tab").forEach((t) => {
       t.classList.toggle("active", t.dataset.visualMode === mode);
@@ -3747,6 +3749,8 @@
     });
     document.getElementById("modal-art-prev").addEventListener("click", () => stepDetailModal(-1));
     document.getElementById("modal-art-next").addEventListener("click", () => stepDetailModal(1));
+    document.getElementById("modal-room-prev").addEventListener("click", () => stepDetailModal(-1));
+    document.getElementById("modal-room-next").addEventListener("click", () => stepDetailModal(1));
     document.getElementById("modal-art-share-btn").addEventListener("click", async () => {
       if (!state.detailArtwork) return;
       const shareUrl = state.detailArtwork.slug
