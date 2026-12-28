@@ -160,7 +160,35 @@ def _draw_double_border(c: canvas.Canvas) -> None:
 
 
 def _draw_logo_emblem(c: canvas.Canvas, cx: float, cy: float, radius: float = 20.0) -> None:
-    """Emblema circular dorado con la letra serif 'G', equivalente a static/favicon.svg."""
+    """Dibuja el isotipo GA oficial (static/logo-mark.png) con respaldo vectorial."""
+    logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "logo-mark.png")
+    if os.path.isfile(logo_path):
+        try:
+            with Image.open(logo_path) as raw:
+                rgba = raw.convert("RGBA")
+                r, g, b, a = rgba.split()
+                r = r.point(lambda p: int(p * 0.86))
+                g = g.point(lambda p: int(p * 0.84))
+                b = b.point(lambda p: int(p * 0.80))
+                darkened = Image.merge("RGBA", (r, g, b, a))
+                buf = io.BytesIO()
+                darkened.save(buf, format="PNG")
+                buf.seek(0)
+            size = radius * 2.25
+            c.drawImage(
+                ImageReader(buf),
+                cx - size / 2.0,
+                cy - size / 2.0,
+                width=size,
+                height=size,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+            return
+        except Exception:
+            pass
+
+    # Respaldo vectorial en caso de no existir static/logo-mark.png
     c.setFillColor(COLOR_BG_IVORY)
     c.setStrokeColor(COLOR_GOLD)
     c.setLineWidth(1.7)

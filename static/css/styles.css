@@ -373,6 +373,14 @@ select optgroup {
   margin-bottom: 24px;
 }
 
+.auth-brand-logo {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto 12px;
+}
+
 .brand-monogram {
   width: 52px;
   height: 52px;
@@ -682,6 +690,14 @@ select optgroup {
   border: none;
   padding: 0;
   text-align: left;
+}
+
+.brand-logo-img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
 }
 
 .brand-mark {
@@ -3309,6 +3325,10 @@ select optgroup {
     flex-wrap: wrap;
     padding: 8px 12px 6px;
     gap: 8px;
+  }
+  .brand-logo-img {
+    width: 34px;
+    height: 34px;
   }
   .brand-mark {
     width: 30px;
