@@ -2059,6 +2059,10 @@ select optgroup {
   margin-top: 4px;
 }
 
+#terms-modal {
+  z-index: 115;
+}
+
 .terms-modal-panel {
   max-width: 680px;
 }
