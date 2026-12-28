@@ -517,7 +517,7 @@ def send_vip_welcome_email(
     greeting = f"Hola {html.escape(full_name)}," if full_name else "Hola,"
     plain_greeting = f"Hola {full_name}," if full_name else "Hola,"
     clean_base = (base_url or "").rstrip("/")
-    unsub_url = f"{clean_base}/api/vip/unsubscribe/{unsubscribe_token}" if (clean_base and unsubscribe_token) else ""
+    unsub_url = f"{clean_base}/api/promotions/unsubscribe/{unsubscribe_token}" if (clean_base and unsubscribe_token) else ""
     gallery_url = f"{clean_base}/" if clean_base else ""
 
     cta_html = (
@@ -536,23 +536,21 @@ def send_vip_welcome_email(
         else ""
     )
 
-    subject = f"Bienvenido a la Lista VIP — {gallery_name}"
+    subject = f"Suscripción a promociones activada — {gallery_name}"
     text_body = (
         f"{plain_greeting}\n\n"
-        f"Ya formas parte de la Lista VIP de {gallery_name}. "
-        f"Tendrás acceso anticipado 24 horas antes en cada nuevo estreno y avisos de exposiciones privadas.\n"
+        f"Activaste los avisos de promociones y nuevas obras de {gallery_name}.\n"
         + (f"\nExplorar: {gallery_url}\n" if gallery_url else "")
         + (f"\nCancelar suscripción: {unsub_url}\n" if unsub_url else "")
     )
     html_body = f"""<!doctype html>
 <html lang="es"><body style="margin:0;padding:24px;background:#0d0c0a;font-family:Arial,sans-serif;color:#f5f0e6">
   <div style="max-width:540px;margin:0 auto;padding:28px 26px;background:#171512;border:1px solid #3c3426;border-radius:14px">
-    <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#c9a66b">Acceso VIP · {safe_gallery}</p>
-    <h1 style="margin:0 0 14px;font-size:22px;font-weight:600;color:#fff7e8">Bienvenido a la Lista VIP</h1>
+    <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#c9a66b">Promociones · {safe_gallery}</p>
+    <h1 style="margin:0 0 14px;font-size:22px;font-weight:600;color:#fff7e8">Gracias por suscribirte</h1>
     <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#d6cec0">{greeting}</p>
     <p style="margin:0;font-size:14px;line-height:1.6;color:#d6cec0">
-      A partir de ahora recibirás avisos de nuevas obras, promociones exclusivas y
-      <strong style="color:#e5c890">acceso anticipado 24 horas antes</strong> en cada estreno privado de {safe_gallery}.
+      A partir de ahora recibirás correos de <strong style="color:#e5c890">promociones y nuevas obras</strong> de {safe_gallery}.
     </p>
     {cta_html}
     {unsub_html}
@@ -580,17 +578,17 @@ def send_vip_early_access_email(
 
     clean_base = (base_url or "").rstrip("/")
     art_url = f"{clean_base}/obra/{slug}" if (clean_base and slug) else f"{clean_base}/"
-    unsub_url = f"{clean_base}/api/vip/unsubscribe/{unsubscribe_token}" if (clean_base and unsubscribe_token) else ""
+    unsub_url = f"{clean_base}/api/promotions/unsubscribe/{unsubscribe_token}" if (clean_base and unsubscribe_token) else ""
 
     greeting = f"Hola {html.escape(full_name)}," if full_name else "Hola,"
     plain_greeting = f"Hola {full_name}," if full_name else "Hola,"
     meta_parts = [p for p in (dimensions, technique, price_text) if p]
     meta_line = " · ".join(meta_parts)
 
-    subject = f"Estreno VIP (24h antes): {title} — {gallery_name}"
+    subject = f"Nueva obra en {gallery_name}: {title}"
     text_body = (
         f"{plain_greeting}\n\n"
-        f"Como miembro de la Lista VIP de {gallery_name}, tienes acceso anticipado por 24 horas a:\n"
+        f"Te compartimos una novedad en {gallery_name}:\n"
         f"{title}\n"
         f"{meta_line}\n\n"
         f"Ver obra: {art_url}\n"
@@ -606,11 +604,11 @@ def send_vip_early_access_email(
     html_body = f"""<!doctype html>
 <html lang="es"><body style="margin:0;padding:24px;background:#0d0c0a;font-family:Arial,sans-serif;color:#f5f0e6">
   <div style="max-width:540px;margin:0 auto;padding:28px 26px;background:#171512;border:1px solid #3c3426;border-radius:14px">
-    <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#c9a66b">Acceso Anticipado VIP · 24 Horas</p>
+    <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#c9a66b">Promociones y Novedades · {safe_gallery}</p>
     <h1 style="margin:0 0 10px;font-size:22px;font-weight:600;color:#fff7e8">{html.escape(title)}</h1>
     <p style="margin:0 0 12px;font-size:13px;color:#c9a66b">{html.escape(meta_line)}</p>
     <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#d6cec0">
-      {greeting} Esta pieza ya está disponible exclusivamente para nuestra Lista VIP antes de su apertura pública en {safe_gallery}.
+      {greeting} Te invitamos a conocer esta obra disponible en {safe_gallery}.
     </p>
     <p style="margin:0">
       <a href="{html.escape(art_url)}"
@@ -622,3 +620,6 @@ def send_vip_early_access_email(
   </div>
 </body></html>"""
     _send_email(to_email, subject, text_body, html_body, gallery_name)
+
+
+send_promo_artwork_email = send_vip_early_access_email

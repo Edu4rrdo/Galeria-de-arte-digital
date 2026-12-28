@@ -42,7 +42,6 @@ from db import (
     get_setting,
     get_settings,
     init_db,
-    is_vip_email,
     purge_expired_artworks,
     unique_slug,
     upsert_vip_subscriber,
@@ -56,9 +55,8 @@ from mailer import (
     send_email_change_code,
     send_order_notification_email,
     send_password_reset_email,
+    send_promo_artwork_email,
     send_verification_email,
-    send_vip_early_access_email,
-    send_vip_welcome_email,
 )
 from totp_auth import (
     build_otpauth_uri,
@@ -252,6 +250,8 @@ init_db()
 _boot_conn = get_conn()
 try:
     purge_expired_artworks(_boot_conn, UPLOADS_DIR)
+    _boot_conn.execute("UPDATE artworks SET vip_until = '' WHERE vip_until != ''")
+    _boot_conn.commit()
 finally:
     _boot_conn.close()
 
@@ -362,35 +362,6 @@ def _invalidate_pixel_cache() -> None:
         _PIXEL_CACHE["ts"] = 0.0
 
 
-def _viewer_has_vip_access(conn, user_row=None) -> bool:
-    if user_row is not None:
-        if user_row["role"] in ("admin", "owner"):
-            return True
-        keys = user_row.keys()
-        if "marketing_opt_in" in keys and bool(user_row["marketing_opt_in"]):
-            return True
-        if is_vip_email(conn, user_row["email"]):
-            return True
-    vip_sess_email = str(session.get("vip_email") or "").strip().lower()
-    if vip_sess_email and is_vip_email(conn, vip_sess_email):
-        return True
-    return False
-
-
-def _is_vip_until_active(vip_until: str) -> tuple[bool, int]:
-    raw = str(vip_until or "").strip()
-    if not raw:
-        return False, 0
-    try:
-        until_dt = _parse_utc(raw)
-    except ValueError:
-        return False, 0
-    rem = (until_dt - datetime.now(timezone.utc)).total_seconds()
-    if rem <= 0:
-        return False, 0
-    return True, int(rem)
-
-
 def _hash_recovery_code(user_id: int, raw_code: str) -> str:
     norm = normalize_recovery_code(raw_code)
     key = app.config["SECRET_KEY"].encode("utf-8")
@@ -479,9 +450,7 @@ def _media_urls(source: str, filename: str) -> tuple[str, str]:
     return f"/media/{source}/{encoded}", f"/media/thumb/{source}/{encoded}"
 
 
-def _serialize_artwork(
-    row, favorite_ids=None, include_folio: bool = False, viewer_is_vip: bool = False
-) -> dict:
+def _serialize_artwork(row, favorite_ids=None, include_folio: bool = False) -> dict:
     keys = row.keys()
     slug = (row["slug"] if "slug" in keys else "") or ""
     if slug:
@@ -496,8 +465,6 @@ def _serialize_artwork(
     else:
         image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
         detail_url = image_url
-    vip_until = (row["vip_until"] or "") if "vip_until" in keys else ""
-    vip_active, vip_rem_secs = _is_vip_until_active(vip_until)
     data = {
         "id": row["id"],
         "slug": slug,
@@ -517,10 +484,10 @@ def _serialize_artwork(
         "thumb_url": thumb_url,
         "display_order": row["display_order"],
         "is_favorite": bool(favorite_ids and row["id"] in favorite_ids),
-        "vip_until": vip_until if vip_active else "",
-        "vip_active": vip_active,
-        "vip_locked": bool(vip_active and not viewer_is_vip),
-        "vip_seconds_remaining": vip_rem_secs,
+        "vip_until": "",
+        "vip_active": False,
+        "vip_locked": False,
+        "vip_seconds_remaining": 0,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -1051,7 +1018,7 @@ def terms_page():
 <h2>5. Certificados y propiedad intelectual</h2>
 <p>Las obras de {safe_a} se entregan con Certificado de Autenticidad; las obras de otros autores se entregan con Certificado de Procedencia y registro en catálogo. Todos los derechos de autor y reproducción permanecen reservados a favor de su respectivo titular.</p>
 <h2>6. Aviso de Privacidad y comunicaciones</h2>
-<p>Tus datos personales (nombre, correo, teléfono y dirección de entrega) se utilizan únicamente para gestionar tu cuenta, pedidos, envíos y certificados. Solo recibirás correos promocionales, invitaciones privadas o acceso anticipado VIP si lo autorizas expresamente al registrarte o al suscribirte a la Lista VIP. Puedes darte de baja en cualquier momento desde el enlace incluido en cada correo o desde <em>Mi Cuenta</em>. Contacto: <a href="mailto:{safe_e}">{safe_e}</a>.</p>
+<p>Tus datos personales (nombre, correo, teléfono y dirección de entrega) se utilizan únicamente para gestionar tu cuenta, pedidos, envíos y certificados. Solo recibirás correos de promociones y avisos de nuevas obras si lo autorizas expresamente al registrarte o desde <em>Mi Cuenta</em>. Puedes activarlo o desactivarlo en cualquier momento desde <em>Mi Cuenta</em> o desde el enlace de baja incluido en cada correo. Contacto: <a href="mailto:{safe_e}">{safe_e}</a>.</p>
 </div></body></html>"""
     return Response(html_doc, mimetype="text/html; charset=utf-8")
 
@@ -1292,7 +1259,6 @@ def public_config():
                 "envia_enabled": is_envia_configured(),
                 "artist": _serialize_artist(settings),
                 "social": _serialize_social(settings),
-                "vip_access": _viewer_has_vip_access(conn, user),
                 "meta_pixel_id": meta_id,
                 "tiktok_pixel_id": tt_id,
                 "csrf_token": _get_csrf_token(),
@@ -1307,7 +1273,6 @@ def auth_me():
     conn = get_conn()
     try:
         user = _current_user(conn)
-        vip_access = _viewer_has_vip_access(conn, user)
     finally:
         conn.close()
     if user is None:
@@ -1315,7 +1280,6 @@ def auth_me():
             {
                 "authenticated": False,
                 "user": None,
-                "vip_access": vip_access,
                 "csrf_token": _get_csrf_token(),
             }
         )
@@ -1323,7 +1287,6 @@ def auth_me():
         {
             "authenticated": True,
             "user": _serialize_user(user),
-            "vip_access": vip_access,
             "csrf_token": _get_csrf_token(),
         }
     )
@@ -1585,13 +1548,10 @@ def auth_register():
                 (cur.lastrowid,),
             ).fetchone()
             csrf_token = _start_user_session(user_row["id"], user_row["session_version"])
-            if marketing_opt_in:
-                session["vip_email"] = email
             return jsonify({
                 "authenticated": True,
                 "verification_required": False,
                 "user": _serialize_user(user_row),
-                "vip_access": bool(marketing_opt_in),
                 "csrf_token": csrf_token,
             }), 201
 
@@ -1764,12 +1724,9 @@ def auth_register_verify():
             (cur.lastrowid,),
         ).fetchone()
         csrf_token = _start_user_session(user_row["id"], user_row["session_version"])
-        if p_mkt:
-            session["vip_email"] = email
         return jsonify({
             "authenticated": True,
             "user": _serialize_user(user_row),
-            "vip_access": bool(p_mkt),
             "csrf_token": csrf_token,
         }), 201
     finally:
@@ -2027,33 +1984,38 @@ def account_update_profile():
     field_err = _check_allowed_fields(data, {"full_name", "marketing_opt_in"})
     if field_err:
         return jsonify({"error": field_err}), 400
-    full_name = re.sub(r"\s+", " ", str(data.get("full_name") or "").strip())
-    if len(full_name) < 2 or len(full_name) > 80:
-        return jsonify({"error": "El nombre real debe tener entre 2 y 80 caracteres."}), 400
+    has_name = "full_name" in data
+    has_opt_in = "marketing_opt_in" in data
+    if not has_name and not has_opt_in:
+        return jsonify({"error": "No se enviaron cambios para actualizar."}), 400
+
+    full_name = ""
+    if has_name:
+        full_name = re.sub(r"\s+", " ", str(data.get("full_name") or "").strip())
+        if len(full_name) < 2 or len(full_name) > 80:
+            return jsonify({"error": "El nombre real debe tener entre 2 y 80 caracteres."}), 400
 
     conn = get_conn()
     try:
         user = _current_user(conn)
-        if "marketing_opt_in" in data:
+        target_name = full_name if has_name else user["full_name"]
+        if has_opt_in:
             opt_in = 1 if _parse_bool(data.get("marketing_opt_in")) else 0
             conn.execute(
                 "UPDATE users SET full_name = ?, marketing_opt_in = ? WHERE id = ?",
-                (full_name, opt_in, user["id"]),
+                (target_name, opt_in, user["id"]),
             )
             if opt_in:
                 upsert_vip_subscriber(
-                    conn, user["email"], full_name=full_name, source="cuenta", is_active=1
+                    conn, user["email"], full_name=target_name, source="cuenta", is_active=1
                 )
-                session["vip_email"] = user["email"]
             else:
                 conn.execute(
                     "UPDATE vip_subscribers SET is_active = 0, updated_at = ? WHERE LOWER(email) = LOWER(?)",
                     (utc_now(), user["email"]),
                 )
-                if session.get("vip_email", "").lower() == user["email"].lower():
-                    session.pop("vip_email", None)
         else:
-            conn.execute("UPDATE users SET full_name = ? WHERE id = ?", (full_name, user["id"]))
+            conn.execute("UPDATE users SET full_name = ? WHERE id = ?", (target_name, user["id"]))
         conn.commit()
         updated = conn.execute(
             "SELECT id, username, email, full_name, role, is_active, email_verified, "
@@ -2061,12 +2023,7 @@ def account_update_profile():
             "FROM users WHERE id = ?",
             (user["id"],),
         ).fetchone()
-        return jsonify(
-            {
-                "user": _serialize_user(updated),
-                "vip_access": _viewer_has_vip_access(conn, updated),
-            }
-        )
+        return jsonify({"user": _serialize_user(updated)})
     finally:
         conn.close()
 
@@ -2526,20 +2483,18 @@ def list_artworks():
             favorite_ids = {r["artwork_id"] for r in fav_rows}
 
         can_manage = bool(user is not None and user["role"] in ("admin", "owner"))
-        viewer_is_vip = _viewer_has_vip_access(conn, user)
         rows = conn.execute(
             f"SELECT * FROM artworks {where_sql} ORDER BY {order_sql}",
             params,
         ).fetchall()
         artworks = [
-            _serialize_artwork(r, favorite_ids, include_folio=can_manage, viewer_is_vip=viewer_is_vip)
+            _serialize_artwork(r, favorite_ids, include_folio=can_manage)
             for r in rows
         ]
         return jsonify(
             {
                 "artworks": artworks,
                 "total": len(artworks),
-                "vip_access": viewer_is_vip,
                 "categories": get_categories(conn) or CATEGORIES,
             }
         )
@@ -2565,11 +2520,10 @@ def get_artwork(artwork_id: int):
             if fav:
                 favorite_ids.add(artwork_id)
         can_manage = bool(user is not None and user["role"] in ("admin", "owner"))
-        viewer_is_vip = _viewer_has_vip_access(conn, user)
         return jsonify(
             {
                 "artwork": _serialize_artwork(
-                    row, favorite_ids, include_folio=can_manage, viewer_is_vip=viewer_is_vip
+                    row, favorite_ids, include_folio=can_manage
                 )
             }
         )
@@ -3305,7 +3259,7 @@ def create_order():
 
         placeholders = ",".join("?" for _ in unique_ids)
         rows = conn.execute(
-            f"SELECT id, title, dimensions, price_mxn, status, vip_until FROM artworks WHERE id IN ({placeholders}) AND deleted_at = ''",
+            f"SELECT id, title, dimensions, price_mxn, status FROM artworks WHERE id IN ({placeholders}) AND deleted_at = ''",
             unique_ids,
         ).fetchall()
 
@@ -3319,17 +3273,6 @@ def create_order():
                     "error": "Las siguientes obras ya no están disponibles: " + ", ".join(unavailable),
                 }
             ), 409
-
-        viewer_is_vip = _viewer_has_vip_access(conn, user)
-        if not viewer_is_vip:
-            vip_blocked = [r["title"] for r in rows if _is_vip_until_active(r["vip_until"])[0]]
-            if vip_blocked:
-                return jsonify(
-                    {
-                        "error": "Las siguientes obras están en Acceso Anticipado VIP (24h). "
-                        "Únete a la Lista VIP para desbloquear su compra: " + ", ".join(vip_blocked)
-                    }
-                ), 403
 
         subtotal = round(sum(float(r["price_mxn"]) for r in rows), 2)
         settings = get_settings(conn)
@@ -4121,8 +4064,7 @@ def create_artwork():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    vip_early = _parse_bool(data.get("vip_early_access", False))
-    vip_until = _fmt_utc(datetime.now(timezone.utc) + timedelta(hours=24)) if vip_early else ""
+    vip_until = ""
 
     conn = get_conn()
     try:
@@ -4166,7 +4108,7 @@ def create_artwork():
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (cur.lastrowid,)).fetchone()
         return jsonify(
             {
-                "artwork": _serialize_artwork(row, include_folio=True, viewer_is_vip=True),
+                "artwork": _serialize_artwork(row, include_folio=True),
                 "categories": get_categories(conn),
             }
         ), 201
@@ -4239,20 +4181,12 @@ def update_artwork(artwork_id: int):
             image_filename = saved
 
         cat_name = ensure_category(conn, category or existing["category"])
-        cur_vip_until = (existing["vip_until"] or "") if "vip_until" in existing.keys() else ""
-        if "vip_early_access" in data:
-            want_vip = _parse_bool(data.get("vip_early_access"))
-            if want_vip:
-                if not _is_vip_until_active(cur_vip_until)[0]:
-                    cur_vip_until = _fmt_utc(datetime.now(timezone.utc) + timedelta(hours=24))
-            else:
-                cur_vip_until = ""
         conn.execute(
             """
             UPDATE artworks
                SET title = ?, artist = ?, dimensions = ?, category = ?, technique = ?,
                    description = ?, price_mxn = ?, status = ?, featured = ?,
-                   image_source = ?, image_filename = ?, vip_until = ?, updated_at = ?
+                   image_source = ?, image_filename = ?, vip_until = '', updated_at = ?
              WHERE id = ?
             """,
             (
@@ -4267,7 +4201,6 @@ def update_artwork(artwork_id: int):
                 featured,
                 image_source,
                 image_filename,
-                cur_vip_until,
                 utc_now(),
                 artwork_id,
             ),
@@ -4799,7 +4732,7 @@ def update_settings():
         conn.close()
 
 
-# ---- Lista VIP / Captación de correos ----
+# ---- Suscripciones de promociones y avisos ----
 
 def _csv_safe_cell(value: str) -> str:
     text = str(value if value is not None else "")
@@ -4808,28 +4741,12 @@ def _csv_safe_cell(value: str) -> str:
     return text
 
 
-def _send_vip_welcome_bg(email: str, full_name: str, gallery_name: str, base_url: str, token: str) -> None:
-    def _runner():
-        try:
-            send_vip_welcome_email(
-                to_email=email,
-                full_name=full_name,
-                gallery_name=gallery_name,
-                base_url=base_url,
-                unsubscribe_token=token,
-            )
-        except MailerError as exc:
-            print(f"[AVISO VIP BIENVENIDA] {_mask_email(email)}: {exc}")
-
-    threading.Thread(target=_runner, daemon=True).start()
-
-
-def _send_vip_artwork_bg(subs: list[dict], artwork: dict, gallery_name: str, base_url: str) -> None:
+def _send_promo_artwork_bg(subs: list[dict], artwork: dict, gallery_name: str, base_url: str) -> None:
     def _runner():
         sent = 0
         for s in subs:
             try:
-                send_vip_early_access_email(
+                send_promo_artwork_email(
                     to_email=s["email"],
                     full_name=s.get("full_name") or "",
                     artwork=artwork,
@@ -4839,61 +4756,15 @@ def _send_vip_artwork_bg(subs: list[dict], artwork: dict, gallery_name: str, bas
                 )
                 sent += 1
             except MailerError as exc:
-                print(f"[AVISO VIP ESTRENO] {_mask_email(s['email'])}: {exc}")
-        _log_security_event("vip_artwork_notified", artwork_id=artwork.get("id"), sent=sent)
+                print(f"[AVISO PROMO] {_mask_email(s['email'])}: {exc}")
+        _log_security_event("promo_artwork_notified", artwork_id=artwork.get("id"), sent=sent)
 
     threading.Thread(target=_runner, daemon=True).start()
 
 
-@app.route("/api/vip/subscribe", methods=["POST"])
-def vip_subscribe():
-    limited = _enforce_rate_limit("vip_sub", limit=10, window_seconds=60)
-    if limited:
-        return limited
-    data = request.get_json(silent=True) or {}
-    field_err = _check_allowed_fields(data, {"email", "full_name"})
-    if field_err:
-        return jsonify({"error": field_err}), 400
-    email = str(data.get("email") or "").strip().lower()
-    full_name = re.sub(r"\s+", " ", str(data.get("full_name") or "").strip())[:100]
-    if not _clean_email(email):
-        return jsonify({"error": "Ingresa un correo electrónico válido."}), 400
-
-    conn = get_conn()
-    try:
-        row, already_active = upsert_vip_subscriber(
-            conn, email=email, full_name=full_name, source="web", is_active=1
-        )
-        conn.execute(
-            "UPDATE users SET marketing_opt_in = 1 WHERE LOWER(email) = LOWER(?)",
-            (email,),
-        )
-        gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
-        conn.commit()
-    finally:
-        conn.close()
-
-    session["vip_email"] = email
-    if not already_active and is_email_configured():
-        _send_vip_welcome_bg(
-            email=email,
-            full_name=row.get("full_name") or full_name,
-            gallery_name=gallery_name,
-            base_url=_resolve_app_base_url(),
-            token=row.get("unsubscribe_token") or "",
-        )
-    _log_security_event("vip_subscribed", email=email, already=already_active)
-    return jsonify(
-        {
-            "ok": True,
-            "vip_access": True,
-            "already_subscribed": already_active,
-        }
-    )
-
-
+@app.route("/api/promotions/unsubscribe/<token>")
 @app.route("/api/vip/unsubscribe/<token>")
-def vip_unsubscribe(token: str):
+def promo_unsubscribe(token: str):
     clean = str(token or "").strip()
     if not clean or len(clean) < 12:
         return Response("Enlace de baja inválido.", status=400, mimetype="text/plain; charset=utf-8")
@@ -4924,14 +4795,15 @@ def vip_unsubscribe(token: str):
 .box{{max-width:440px;margin:0 auto;padding:28px;background:#161411;border:1px solid #352e22;border-radius:14px}}
 a{{color:#e5c890}}</style></head><body><div class="box">
 <h2 style="color:#e5c890;margin:0 0 10px">Suscripción cancelada</h2>
-<p style="color:#d6cec0;font-size:14px">Ya no recibirás correos promocionales ni avisos de la Lista VIP de {safe_g}.</p>
+<p style="color:#d6cec0;font-size:14px">Ya no recibirás correos de promociones ni avisos de nuevas obras de {safe_g}.</p>
 <p><a href="/">Volver a la galería</a></p></div></body></html>"""
     return Response(html_doc, mimetype="text/html; charset=utf-8")
 
 
+@app.route("/api/manage/promotions")
 @app.route("/api/manage/vip")
 @require_roles("admin", "owner")
-def manage_list_vip():
+def manage_list_promotions():
     conn = get_conn()
     try:
         rows = conn.execute(
@@ -4943,7 +4815,7 @@ def manage_list_vip():
                 "id": int(r["id"]),
                 "email": r["email"],
                 "full_name": r["full_name"] or "",
-                "source": r["source"] or "web",
+                "source": r["source"] or "cuenta",
                 "is_active": bool(r["is_active"]),
                 "created_at": r["created_at"],
                 "updated_at": r["updated_at"],
@@ -4962,9 +4834,10 @@ def manage_list_vip():
         conn.close()
 
 
+@app.route("/api/manage/promotions/export.csv")
 @app.route("/api/manage/vip/export.csv")
 @require_roles("admin", "owner")
-def manage_export_vip_csv():
+def manage_export_promotions_csv():
     conn = get_conn()
     try:
         rows = conn.execute(
@@ -4988,14 +4861,15 @@ def manage_export_vip_csv():
         )
     csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
     resp = Response(csv_bytes, mimetype="text/csv; charset=utf-8")
-    resp.headers["Content-Disposition"] = 'attachment; filename="lista-vip-galeria-galan.csv"'
+    resp.headers["Content-Disposition"] = 'attachment; filename="promociones-galeria-galan.csv"'
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
+@app.route("/api/manage/promotions/notify-artwork/<int:artwork_id>", methods=["POST"])
 @app.route("/api/manage/vip/notify-artwork/<int:artwork_id>", methods=["POST"])
 @require_roles("admin", "owner")
-def manage_notify_vip_artwork(artwork_id: int):
+def manage_notify_promo_artwork(artwork_id: int):
     if not is_email_configured():
         return jsonify(
             {"error": "El envío de correo SMTP no está configurado en el servidor."}
@@ -5011,20 +4885,21 @@ def manage_notify_vip_artwork(artwork_id: int):
             "SELECT email, full_name, unsubscribe_token FROM vip_subscribers WHERE is_active = 1"
         ).fetchall()
         if not subs:
-            return jsonify({"error": "Aún no hay suscriptores activos en la Lista VIP."}), 400
+            return jsonify({"error": "Aún no hay suscriptores activos de promociones."}), 400
         gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
         sub_list = [dict(s) for s in subs]
         art_dict = dict(art)
     finally:
         conn.close()
 
-    _send_vip_artwork_bg(sub_list, art_dict, gallery_name, _resolve_app_base_url())
+    _send_promo_artwork_bg(sub_list, art_dict, gallery_name, _resolve_app_base_url())
     return jsonify({"ok": True, "queued": len(sub_list)})
 
 
+@app.route("/api/manage/promotions/<int:sub_id>", methods=["DELETE"])
 @app.route("/api/manage/vip/<int:sub_id>", methods=["DELETE"])
 @require_roles("admin", "owner")
-def manage_delete_vip(sub_id: int):
+def manage_delete_promotion(sub_id: int):
     conn = get_conn()
     try:
         row = conn.execute("SELECT id, email FROM vip_subscribers WHERE id = ?", (sub_id,)).fetchone()

@@ -62,8 +62,7 @@
     manageUsers: [],
     manageOrders: [],
     manageCategories: [],
-    manageVip: [],
-    vipAccess: false,
+    managePromos: [],
     cropFile: null,
     cropImage: null,
     cropObjectUrl: "",
@@ -174,7 +173,6 @@
     bindEvents();
     try {
       state.config = await api("/api/public-config");
-      state.vipAccess = Boolean(state.config.vip_access);
     } catch {
       // Keep defaults
     }
@@ -183,11 +181,9 @@
     try {
       const me = await api("/api/auth/me");
       state.user = me.authenticated ? me.user : null;
-      if (typeof me.vip_access === "boolean") state.vipAccess = me.vip_access;
     } catch {
       state.user = null;
     }
-    syncVipBannerUI();
 
     syncAuthUI();
 
@@ -668,6 +664,8 @@
     const userPill = document.getElementById("user-pill");
     const logoutBtn = document.getElementById("logout-btn");
     const loginOpenBtn = document.getElementById("login-open-btn");
+    const registerOpenBtn = document.getElementById("register-open-btn");
+    const accountOpenBtn = document.getElementById("account-open-btn");
     const manageBtn = document.getElementById("nav-manage-btn");
     const ordersBtn = document.getElementById("nav-orders-btn");
     const addressesBtn = document.getElementById("nav-addresses-btn");
@@ -677,16 +675,20 @@
       userPill.classList.remove("hidden");
       document.getElementById("user-name").textContent = state.user.full_name;
       document.getElementById("user-role-badge").textContent = state.user.role_label;
+      if (accountOpenBtn) accountOpenBtn.classList.remove("hidden");
       logoutBtn.classList.remove("hidden");
       loginOpenBtn.classList.add("hidden");
+      if (registerOpenBtn) registerOpenBtn.classList.add("hidden");
       ordersBtn.classList.remove("hidden");
       if (addressesBtn) addressesBtn.classList.remove("hidden");
       manageBtn.classList.toggle("hidden", !isManager());
       usersTab.classList.toggle("hidden", !isAdmin());
     } else {
       userPill.classList.add("hidden");
+      if (accountOpenBtn) accountOpenBtn.classList.add("hidden");
       logoutBtn.classList.add("hidden");
       loginOpenBtn.classList.remove("hidden");
+      if (registerOpenBtn) registerOpenBtn.classList.remove("hidden");
       ordersBtn.classList.add("hidden");
       if (addressesBtn) addressesBtn.classList.add("hidden");
       manageBtn.classList.add("hidden");
@@ -826,24 +828,12 @@
     document.getElementById("exhibit-price").textContent =
       art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
 
-    const frameEl = document.getElementById("exhibit-frame");
-    if (frameEl) frameEl.classList.toggle("is-vip-locked", Boolean(art.vip_locked));
-    if (art.vip_active) {
-      statusEl.className = "status-badge vip";
-      statusEl.textContent = art.vip_locked
-        ? `VIP · ${fmtVipRemaining(art.vip_seconds_remaining)}`
-        : "Acceso VIP 24h";
-    }
-
     const favBtn = document.getElementById("exhibit-fav-btn");
     favBtn.classList.toggle("active", Boolean(art.is_favorite));
 
     const addBtn = document.getElementById("exhibit-add-btn");
     const inCart = state.cart.includes(art.id);
-    if (art.vip_locked) {
-      addBtn.disabled = false;
-      addBtn.textContent = "Desbloquear VIP";
-    } else if (art.status !== "disponible") {
+    if (art.status !== "disponible") {
       addBtn.disabled = true;
       addBtn.textContent =
         art.status === "vendida"
@@ -921,32 +911,6 @@
     return items;
   }
 
-  function fmtVipRemaining(secs) {
-    const s = Math.max(0, Number(secs || 0));
-    const h = Math.floor(s / 3600);
-    const m = Math.max(1, Math.floor((s % 3600) / 60));
-    if (h >= 1) return `${h}h ${m}m`;
-    return `${m}m`;
-  }
-
-  function syncVipBannerUI() {
-    const formWrap = document.getElementById("vip-form-wrap");
-    const activeBadge = document.getElementById("vip-active-badge");
-    const hasVip = Boolean(
-      state.vipAccess ||
-      (state.user && (state.user.marketing_opt_in || isManager()))
-    );
-    if (formWrap) formWrap.classList.toggle("hidden", hasVip);
-    if (activeBadge) activeBadge.classList.toggle("hidden", !hasVip);
-  }
-
-  function scrollToVipForm() {
-    const el = document.getElementById("vip-banner-section");
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setTimeout(() => document.getElementById("vip-email")?.focus(), 450);
-  }
-
   function renderCatalog() {
     const items = getFilteredCatalog();
     const availableCount = items.filter((i) => i.status === "disponible").length;
@@ -962,9 +926,8 @@
     grid.innerHTML = items
       .map((art) => {
         const inCart = state.cart.includes(art.id);
-        const btnLabel = art.vip_locked
-          ? "Acceso VIP"
-          : art.status !== "disponible"
+        const btnLabel =
+          art.status !== "disponible"
             ? art.status === "vendida"
               ? "Vendida"
               : art.status === "exhibicion"
@@ -972,19 +935,12 @@
                 : "Reservada"
             : inCart ? "En carrito" : "Agregar";
         const priceDisplay = art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
-        const badgeHtml = art.vip_active
-          ? `<span class="status-badge vip">${art.vip_locked ? `VIP · ${fmtVipRemaining(art.vip_seconds_remaining)}` : "VIP 24h"}</span>`
-          : `<span class="status-badge ${art.status}">${statusLabel(art.status)}</span>`;
-        const vipOverlay = art.vip_locked
-          ? `<div class="vip-locked-overlay"><span>★ Estreno VIP</span><small>Abre al público en ${fmtVipRemaining(art.vip_seconds_remaining)}</small></div>`
-          : "";
         return `
-        <article class="art-card ${art.vip_locked ? "is-vip-locked" : ""}">
+        <article class="art-card">
           <div class="art-card-media" data-open-art="${art.id}">
             <img src="${art.thumb_url}" alt="${esc(art.title)} — ${esc(art.artist)}" loading="lazy" decoding="async">
-            ${vipOverlay}
             <div class="art-card-badges">
-              ${badgeHtml}
+              <span class="status-badge ${art.status}">${statusLabel(art.status)}</span>
               <button class="icon-btn fav-btn ${art.is_favorite ? "active" : ""}" data-fav-art="${art.id}" title="Favorito" aria-label="Favorito">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
               </button>
@@ -996,8 +952,8 @@
             <p class="art-card-meta">${esc(art.dimensions)} · ${esc(art.technique)}</p>
             <div class="art-card-footer">
               <span class="art-card-price">${priceDisplay}</span>
-              <button class="btn ${art.vip_locked || art.status === "disponible" ? "btn-gold" : "btn-ghost"} btn-sm"
-                data-add-cart="${art.id}" ${!art.vip_locked && art.status !== "disponible" ? "disabled" : ""}>
+              <button class="btn ${art.status === "disponible" ? "btn-gold" : "btn-ghost"} btn-sm"
+                data-add-cart="${art.id}" ${art.status !== "disponible" ? "disabled" : ""}>
                 ${btnLabel}
               </button>
             </div>
@@ -1036,10 +992,7 @@
       art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
 
     const addBtn = document.getElementById("modal-art-add-btn");
-    if (art.vip_locked) {
-      addBtn.disabled = false;
-      addBtn.textContent = "Desbloquear acceso VIP (gratis)";
-    } else if (art.status !== "disponible") {
+    if (art.status !== "disponible") {
       addBtn.disabled = true;
       addBtn.textContent =
         art.status === "vendida"
@@ -1445,12 +1398,6 @@
     const art = state.artworks.find((a) => a.id === artworkId);
     if (!art) {
       toast("Esta obra no está disponible.", "error");
-      return;
-    }
-    if (art.vip_locked) {
-      closeModal("artwork-modal");
-      scrollToVipForm();
-      toast("Únete gratis a la Lista VIP para desbloquear esta obra 24h antes.", "info");
       return;
     }
     if (art.status !== "disponible") {
@@ -1915,7 +1862,7 @@
       await Promise.all([loadManageCategories(), loadManageTrash()]);
     }
     if (tab === "orders") await loadManageOrders();
-    if (tab === "vip") await loadManageVip();
+    if (tab === "promos") await loadManagePromos();
     if (tab === "users" && isAdmin()) await loadAdminUsers();
   }
 
@@ -2150,46 +2097,46 @@
     }
   }
 
-  async function loadManageVip() {
+  async function loadManagePromos() {
     try {
-      const res = await api("/api/manage/vip");
-      state.manageVip = res.subscribers || [];
-      const kpi = document.getElementById("vip-kpi-grid");
+      const res = await api("/api/manage/promotions");
+      state.managePromos = res.subscribers || [];
+      const kpi = document.getElementById("promos-kpi-grid");
       if (kpi) {
         kpi.innerHTML = `
           <div class="kpi-card">
             <div class="kpi-label">Suscriptores activos</div>
             <div class="kpi-value">${res.active_count || 0}</div>
-            <div class="kpi-sub">Con acceso anticipado 24h</div>
+            <div class="kpi-sub">Con avisos de promociones activados</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Total registrados</div>
             <div class="kpi-value">${res.total_count || 0}</div>
-            <div class="kpi-sub">Histórico de Lista VIP y registro</div>
+            <div class="kpi-sub">Histórico de suscriptores</div>
           </div>`;
       }
-      const sel = document.getElementById("vip-notify-artwork");
+      const sel = document.getElementById("promos-notify-artwork");
       if (sel) {
         sel.innerHTML = state.artworks
-          .map((a) => `<option value="${a.id}">${esc(a.title)}${a.vip_active ? " ★ VIP" : ""}</option>`)
+          .map((a) => `<option value="${a.id}">${esc(a.title)}</option>`)
           .join("");
       }
-      renderManageVip();
+      renderManagePromos();
     } catch (err) {
       toast(err.message, "error");
     }
   }
 
-  function renderManageVip() {
-    const tbody = document.getElementById("manage-vip-tbody");
+  function renderManagePromos() {
+    const tbody = document.getElementById("manage-promos-tbody");
     if (!tbody) return;
-    const q = (document.getElementById("manage-vip-search")?.value || "").trim().toLowerCase();
-    const list = state.manageVip.filter((s) => {
+    const q = (document.getElementById("manage-promos-search")?.value || "").trim().toLowerCase();
+    const list = state.managePromos.filter((s) => {
       if (!q) return true;
       return `${s.email} ${s.full_name} ${s.source}`.toLowerCase().includes(q);
     });
     if (!list.length) {
-      tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:22px">Sin suscriptores en la Lista VIP todavía.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:22px">Sin suscriptores de promociones todavía.</td></tr>`;
       return;
     }
     tbody.innerHTML = list
@@ -2201,7 +2148,7 @@
           <td>${esc(s.source)}</td>
           <td><span class="status-badge ${s.is_active ? "disponible" : "cancelado"}">${s.is_active ? "Activo" : "Baja"}</span></td>
           <td class="muted" style="font-size:12px">${esc(s.created_at)}</td>
-          <td><button type="button" class="btn btn-danger btn-sm" data-del-vip="${s.id}">Eliminar</button></td>
+          <td><button type="button" class="btn btn-danger btn-sm" data-del-promo="${s.id}">Eliminar</button></td>
         </tr>`
       )
       .join("");
@@ -2496,8 +2443,6 @@
       : (state.config.artist?.name || "Humberto Batista Galán");
     document.getElementById("af-description").value = art ? art.description : "";
     document.getElementById("af-featured").checked = Boolean(art && art.featured);
-    const vipChk = document.getElementById("af-vip-24h");
-    if (vipChk) vipChk.checked = Boolean(art && art.vip_active);
     openModal("artwork-form-modal");
   }
 
@@ -2526,8 +2471,6 @@
     fd.append("artist", document.getElementById("af-artist").value.trim());
     fd.append("description", document.getElementById("af-description").value.trim());
     fd.append("featured", document.getElementById("af-featured").checked ? "true" : "false");
-    const vipChk = document.getElementById("af-vip-24h");
-    if (vipChk) fd.append("vip_early_access", vipChk.checked ? "true" : "false");
 
     const fileInput = document.getElementById("af-image");
     if (fileInput.files && fileInput.files[0]) {
@@ -2972,8 +2915,6 @@
           showVerifyStep(res.email || email, res.cooldown_seconds || 60);
         } else if (res.authenticated && res.user) {
           state.user = res.user;
-          if (typeof res.vip_access === "boolean") state.vipAccess = res.vip_access;
-          syncVipBannerUI();
           window.GalanPixels?.completeRegistration();
           await completeAuthFlow("¡Cuenta creada correctamente!");
         }
@@ -3006,8 +2947,6 @@
         });
         state.user = res.user;
         state.pendingVerifyEmail = "";
-        if (typeof res.vip_access === "boolean") state.vipAccess = res.vip_access;
-        syncVipBannerUI();
         window.GalanPixels?.completeRegistration();
         await completeAuthFlow("¡Correo verificado! Tu cuenta está activa.");
       } catch (err) {
@@ -3147,6 +3086,31 @@
     document.getElementById("user-pill").addEventListener("click", () => {
       if (state.user) switchView("account");
     });
+    document.getElementById("acc-marketing-optin")?.addEventListener("change", async (e) => {
+      if (!state.user) return;
+      const checkbox = e.target;
+      const desired = Boolean(checkbox.checked);
+      checkbox.disabled = true;
+      try {
+        const res = await api("/api/account/profile", {
+          method: "PATCH",
+          json: { marketing_opt_in: desired },
+        });
+        state.user = res.user;
+        toast(
+          desired
+            ? "Suscripción a promociones activada."
+            : "Suscripción a promociones desactivada.",
+          "success"
+        );
+      } catch (err) {
+        checkbox.checked = !desired;
+        toast(err.message, "error");
+      } finally {
+        checkbox.disabled = false;
+      }
+    });
+
     document.getElementById("account-profile-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errEl = document.getElementById("acc-profile-error");
@@ -3159,12 +3123,10 @@
             marketing_opt_in: Boolean(document.getElementById("acc-marketing-optin")?.checked),
           },
         });
-        if (typeof res.vip_access === "boolean") state.vipAccess = res.vip_access;
-        syncVipBannerUI();
         state.user = res.user;
         syncAuthUI();
         renderAccountView();
-        toast("Nombre actualizado correctamente.", "success");
+        toast("Perfil y preferencias actualizados.", "success");
       } catch (err) {
         errEl.textContent = err.message;
         errEl.classList.remove("hidden");
@@ -3278,6 +3240,7 @@
       toast("Sesión cerrada.");
     });
     document.getElementById("login-open-btn").addEventListener("click", () => showAuthGate("login"));
+    document.getElementById("register-open-btn")?.addEventListener("click", () => showAuthGate("register"));
 
     // Navigation
     document.addEventListener("click", (e) => {
@@ -3643,63 +3606,30 @@
     document.getElementById("cdm-confirm-btn").addEventListener("click", confirmPendingDelete);
     document.getElementById("open-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
     document.getElementById("footer-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
-    document.getElementById("vip-subscribe-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const msgEl = document.getElementById("vip-subscribe-msg");
-      const btn = document.getElementById("vip-submit-btn");
-      if (msgEl) msgEl.classList.add("hidden");
-      btn.disabled = true;
-      try {
-        const res = await api("/api/vip/subscribe", {
-          method: "POST",
-          json: {
-            full_name: (document.getElementById("vip-name")?.value || "").trim(),
-            email: (document.getElementById("vip-email")?.value || "").trim(),
-          },
-        });
-        state.vipAccess = Boolean(res.vip_access);
-        syncVipBannerUI();
-        window.GalanPixels?.lead("vip_form");
-        toast(
-          res.already_subscribed
-            ? "Tu correo ya tenía acceso VIP anticipado."
-            : "¡Bienvenido a la Lista VIP! Ya tienes acceso anticipado 24h.",
-          "success"
-        );
-        await loadArtworks();
-      } catch (err) {
-        if (msgEl) {
-          msgEl.textContent = err.message;
-          msgEl.className = "vip-subscribe-msg is-error";
-        }
-      } finally {
-        btn.disabled = false;
-      }
-    });
-    document.getElementById("manage-vip-search")?.addEventListener("input", renderManageVip);
-    document.getElementById("vip-notify-send-btn")?.addEventListener("click", async () => {
-      const artId = Number(document.getElementById("vip-notify-artwork")?.value || 0);
+    document.getElementById("manage-promos-search")?.addEventListener("input", renderManagePromos);
+    document.getElementById("promos-notify-send-btn")?.addEventListener("click", async () => {
+      const artId = Number(document.getElementById("promos-notify-artwork")?.value || 0);
       if (!artId) return;
-      if (!confirm("¿Enviar correo de acceso anticipado VIP a todos los suscriptores activos?")) return;
-      const btn = document.getElementById("vip-notify-send-btn");
+      if (!confirm("¿Enviar aviso de nueva obra/promoción a todos los suscriptores activos?")) return;
+      const btn = document.getElementById("promos-notify-send-btn");
       btn.disabled = true;
       try {
-        const res = await api(`/api/manage/vip/notify-artwork/${artId}`, { method: "POST" });
-        toast(`Aviso VIP en envío para ${res.queued} suscriptor(es).`, "success");
+        const res = await api(`/api/manage/promotions/notify-artwork/${artId}`, { method: "POST" });
+        toast(`Aviso en envío para ${res.queued} suscriptor(es).`, "success");
       } catch (err) {
         toast(err.message, "error");
       } finally {
         btn.disabled = false;
       }
     });
-    document.getElementById("manage-vip-tbody")?.addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-del-vip]");
+    document.getElementById("manage-promos-tbody")?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-promo]");
       if (!btn) return;
-      if (!confirm("¿Eliminar este suscriptor de la Lista VIP?")) return;
+      if (!confirm("¿Eliminar este suscriptor de promociones?")) return;
       try {
-        await api(`/api/manage/vip/${btn.dataset.delVip}`, { method: "DELETE" });
+        await api(`/api/manage/promotions/${btn.dataset.delPromo}`, { method: "DELETE" });
         toast("Suscriptor eliminado.", "success");
-        await loadManageVip();
+        await loadManagePromos();
       } catch (err) {
         toast(err.message, "error");
       }

@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=20">
+  <link rel="stylesheet" href="/static/css/styles.css?v=21">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}" data-meta-pixel="{{ meta_pixel_id or '' }}" data-tiktok-pixel="{{ tiktok_pixel_id or '' }}">
   <!-- Toast Container -->
@@ -130,7 +130,7 @@
           </label>
           <label class="check-line">
             <input id="reg-marketing-optin" type="checkbox">
-            <span>Quiero recibir correos de promociones, nuevas obras y acceso anticipado VIP (opcional)</span>
+            <span>Quiero recibir correos de promociones y nuevas obras (opcional)</span>
           </label>
         </div>
         <div id="register-error" class="form-error hidden" role="alert"></div>
@@ -248,14 +248,21 @@
           </svg>
           <span id="cart-count" class="cart-count hidden">0</span>
         </button>
-        <button id="account-open-btn" class="icon-btn account-btn" title="Mi Cuenta" aria-label="Mi Cuenta">
+        <button id="account-open-btn" class="icon-btn account-btn hidden" title="Mi Cuenta" aria-label="Mi Cuenta">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <circle cx="12" cy="8.5" r="4"></circle>
             <path d="M4.5 20.5c0-3.87 3.36-6.5 7.5-6.5s7.5 2.63 7.5 6.5z"></path>
           </svg>
         </button>
         <button id="logout-btn" class="btn btn-ghost btn-sm hidden">Salir</button>
-        <button id="login-open-btn" class="btn btn-gold btn-sm hidden">Iniciar sesión</button>
+        <button id="login-open-btn" class="icon-btn login-icon-btn hidden" title="Iniciar sesión" aria-label="Iniciar sesión">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 8.8V6.5A2.5 2.5 0 0 1 11.5 4h6A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-6A2.5 2.5 0 0 1 9 17.5v-2.3"></path>
+            <path d="M4 12h11.5"></path>
+            <path d="M12.5 8.5L16 12l-3.5 3.5"></path>
+          </svg>
+        </button>
+        <button id="register-open-btn" class="btn btn-gold btn-sm hidden">Registrarse</button>
       </div>
     </header>
 
@@ -488,10 +495,11 @@
                 <label for="acc-full-name">Nombre completo</label>
                 <input id="acc-full-name" type="text" minlength="2" maxlength="80" required>
               </div>
-              <label class="toggle-row" style="margin:6px 0 12px">
+              <label class="toggle-row" style="margin:6px 0 6px">
                 <input id="acc-marketing-optin" type="checkbox">
-                <span>Recibir promociones, avisos de nuevas obras y acceso VIP 24h</span>
+                <span>Recibir correos de promociones y nuevas obras</span>
               </label>
+              <p class="muted" style="font-size:12px;margin:0 0 12px">Puedes activar o desactivar esta suscripción cuando quieras.</p>
               <div id="acc-profile-error" class="form-error hidden" role="alert"></div>
               <button type="submit" id="acc-profile-btn" class="btn btn-gold">Guardar cambios</button>
             </form>
@@ -730,7 +738,7 @@
             <button class="manage-tab active" data-manage-tab="overview">Resumen</button>
             <button class="manage-tab" data-manage-tab="artworks">Obras</button>
             <button class="manage-tab" data-manage-tab="orders">Pedidos</button>
-            <button class="manage-tab" data-manage-tab="vip">Lista VIP</button>
+            <button class="manage-tab" data-manage-tab="promos">Promociones</button>
             <button class="manage-tab" data-manage-tab="settings">Configuración</button>
             <button class="manage-tab hidden" data-manage-tab="users" id="manage-users-tab">Usuarios</button>
           </div>
@@ -810,21 +818,21 @@
           <div id="manage-orders-list" class="orders-list"></div>
         </div>
 
-        <!-- Tab: Lista VIP -->
-        <div class="manage-pane" id="manage-pane-vip">
-          <div class="kpi-grid" id="vip-kpi-grid" style="margin-bottom:16px"></div>
+        <!-- Tab: Promociones -->
+        <div class="manage-pane" id="manage-pane-promos">
+          <div class="kpi-grid" id="promos-kpi-grid" style="margin-bottom:16px"></div>
           <div class="pane-toolbar" style="flex-wrap:wrap;gap:10px">
-            <input id="manage-vip-search" type="search" class="toolbar-input" placeholder="Buscar suscriptor por correo o nombre…">
-            <a href="/api/manage/vip/export.csv" class="btn btn-outline btn-sm" id="vip-export-csv-btn">Exportar CSV</a>
+            <input id="manage-promos-search" type="search" class="toolbar-input" placeholder="Buscar suscriptor por correo o nombre…">
+            <a href="/api/manage/promotions/export.csv" class="btn btn-outline btn-sm" id="promos-export-csv-btn">Exportar CSV</a>
           </div>
-          <div class="vip-notify-box">
+          <div class="promo-notify-box">
             <div>
-              <strong>Avisar estreno VIP por correo (acceso 24h)</strong>
-              <p class="muted" style="font-size:12px;margin:2px 0 0">Envía un correo a todos los suscriptores activos con el enlace directo a la obra seleccionada.</p>
+              <strong>Avisar nueva obra o promoción por correo</strong>
+              <p class="muted" style="font-size:12px;margin:2px 0 0">Envía un correo a los suscriptores activos con el enlace directo a la obra seleccionada.</p>
             </div>
-            <div class="vip-notify-controls">
-              <select id="vip-notify-artwork" class="toolbar-input" style="min-width:220px"></select>
-              <button type="button" id="vip-notify-send-btn" class="btn btn-gold btn-sm">Enviar aviso VIP</button>
+            <div class="promo-notify-controls">
+              <select id="promos-notify-artwork" class="toolbar-input" style="min-width:220px"></select>
+              <button type="button" id="promos-notify-send-btn" class="btn btn-gold btn-sm">Enviar aviso</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -839,7 +847,7 @@
                   <th>Acciones</th>
                 </tr>
               </thead>
-              <tbody id="manage-vip-tbody"></tbody>
+              <tbody id="manage-promos-tbody"></tbody>
             </table>
           </div>
         </div>
@@ -1016,28 +1024,6 @@
         </div>
       </section>
     </main>
-
-    <!-- Captura discreta de correos / Lista VIP -->
-    <section id="vip-banner-section" class="vip-banner-section" aria-label="Lista VIP de nuevas obras">
-      <div class="vip-banner-inner">
-        <div class="vip-banner-copy">
-          <p class="eyebrow" style="margin-bottom:4px">LISTA VIP · ACCESO 24 HORAS ANTES</p>
-          <h3>Recibe aviso de nuevas obras y exposiciones privadas</h3>
-          <p class="muted">Suscríbete gratis para entrar 24 horas antes en cada estreno y recibir invitaciones privadas.</p>
-        </div>
-        <div id="vip-form-wrap">
-          <form id="vip-subscribe-form" class="vip-subscribe-form" autocomplete="on">
-            <input id="vip-name" type="text" maxlength="80" placeholder="Tu nombre (opcional)">
-            <input id="vip-email" type="email" maxlength="160" placeholder="tu@correo.com" required>
-            <button type="submit" id="vip-submit-btn" class="btn btn-gold">Unirme al acceso VIP</button>
-          </form>
-          <p id="vip-subscribe-msg" class="vip-subscribe-msg hidden" role="status"></p>
-        </div>
-        <div id="vip-active-badge" class="vip-active-badge hidden">
-          <span>★</span> Ya tienes <strong>acceso VIP anticipado (24h)</strong> a nuevos estrenos y exposiciones privadas.
-        </div>
-      </div>
-    </section>
 
     <footer class="site-footer" aria-label="Pie de página">
       <div class="site-footer-inner">
@@ -1289,10 +1275,6 @@
           <input id="af-featured" type="checkbox">
           <span>Marcar como obra destacada</span>
         </label>
-        <label class="toggle-row">
-          <input id="af-vip-24h" type="checkbox">
-          <span>Estreno VIP (acceso anticipado 24 horas para suscriptores)</span>
-        </label>
         <div id="af-error" class="form-error hidden"></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-close-modal="artwork-form-modal">Cancelar</button>
@@ -1409,7 +1391,7 @@
         <h4>5. Certificados y propiedad intelectual</h4>
         <p>Las obras de Humberto Batista Galán incluyen Certificado de Autenticidad; las obras de otros artistas incluyen Certificado de Procedencia y registro en catálogo. Todos los derechos de autor pertenecen a su respectivo titular.</p>
         <h4>6. Aviso de Privacidad y comunicaciones</h4>
-        <p>Tus datos personales se usan únicamente para gestionar tu cuenta, pedidos, envíos y certificados. Solo recibirás correos promocionales, invitaciones privadas o acceso anticipado VIP si lo autorizas voluntariamente. Puedes darte de baja en cualquier momento desde el enlace en cada correo o desde <em>Mi Cuenta</em>. <a href="/terminos" target="_blank" rel="noopener noreferrer">Ver versión completa</a>.</p>
+        <p>Tus datos personales se usan únicamente para gestionar tu cuenta, pedidos, envíos y certificados. Solo recibirás correos de promociones y avisos de nuevas obras si lo autorizas voluntariamente al registrarte o desde <em>Mi Cuenta</em>. Puedes activarlo o desactivarlo en cualquier momento desde <em>Mi Cuenta</em> o desde el enlace de baja en cada correo. <a href="/terminos" target="_blank" rel="noopener noreferrer">Ver versión completa</a>.</p>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-gold" data-close-modal="terms-modal">Entendido</button>
@@ -1418,6 +1400,6 @@
   </div>
 
   <script src="/static/js/pixels.js?v=1"></script>
-  <script src="/static/js/app.js?v=24"></script>
+  <script src="/static/js/app.js?v=25"></script>
 </body>
 </html>
