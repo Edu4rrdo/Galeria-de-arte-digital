@@ -3,6 +3,7 @@
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 
 import requests
 
@@ -401,3 +402,125 @@ def cancel_shipping_label(carrier: str, tracking_number: str) -> dict:
         "refunded_amount": round(float(first.get("refundedAmount") or 0), 2),
         "balance_return_date": str(first.get("balanceReturnDate") or "").strip(),
     }
+
+
+def _parse_envia_timestamp_to_utc(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
+    for fmt in (None, "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            dt = (
+                datetime.fromisoformat(candidate)
+                if fmt is None
+                else datetime.strptime(text, fmt)
+            )
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+    return ""
+
+
+def _map_envia_tracking_status(status_raw: str, status_id=None) -> str:
+    try:
+        sid = int(status_id) if status_id not in (None, "") else None
+    except (TypeError, ValueError):
+        sid = None
+    norm = str(status_raw or "").strip().lower()
+    if sid == 3 or "delivered" in norm or "entregad" in norm:
+        return "entregado"
+    in_transit_tokens = (
+        "shipped",
+        "in transit",
+        "in_transit",
+        "out for delivery",
+        "picked up",
+        "picked_up",
+        "tránsito",
+        "transito",
+        "en camino",
+        "recolectad",
+        "enviado",
+        "en reparto",
+    )
+    if any(tok in norm for tok in in_transit_tokens):
+        return "enviado"
+    return ""
+
+
+def track_shipments(tracking_numbers: list[str]) -> dict[str, dict]:
+    """Consulta el estado real de una o más guías en Envia.com (/ship/generaltrack/)."""
+    if not is_envia_configured():
+        raise EnviaError("Envia.com no está configurado (falta ENVIA_API_KEY en .env).")
+    clean_nums = [str(n or "").strip() for n in tracking_numbers if str(n or "").strip()]
+    clean_nums = list(dict.fromkeys(clean_nums))[:20]
+    if not clean_nums:
+        return {}
+
+    try:
+        resp = requests.post(
+            f"{_api_base()}/ship/generaltrack/",
+            json={"trackingNumbers": clean_nums},
+            headers=_headers(),
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise EnviaError("No fue posible consultar el rastreo en Envia.com.") from exc
+
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise EnviaError(f"Respuesta inesperada de Envia.com al rastrear ({resp.status_code}).") from exc
+
+    if resp.status_code not in (200, 201) or body.get("meta") == "error":
+        err = body.get("error") or {}
+        detail = err.get("message") or err.get("description") or ""
+        raise EnviaError(f"Envia.com no pudo consultar el rastreo. {detail}".strip())
+
+    raw_data = body.get("data") or []
+    entries = raw_data if isinstance(raw_data, list) else [raw_data]
+    results: dict[str, dict] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        tn = str(entry.get("trackingNumber") or entry.get("tracking_number") or "").strip()
+        if not tn:
+            continue
+        status_raw = str(entry.get("status") or "").strip()
+        status_id = entry.get("status_id") if entry.get("status_id") is not None else entry.get("statusId")
+        status_mapped = _map_envia_tracking_status(status_raw, status_id)
+
+        delivered_at = _parse_envia_timestamp_to_utc(
+            entry.get("deliveredAt") or entry.get("delivered_at") or ""
+        )
+        events = entry.get("eventHistory") or entry.get("events") or []
+        last_event = ""
+        if isinstance(events, list) and events:
+            for ev in events:
+                if not isinstance(ev, dict):
+                    continue
+                ev_desc = str(ev.get("description") or ev.get("event") or ev.get("status") or "").strip()
+                ev_date = _parse_envia_timestamp_to_utc(ev.get("date") or ev.get("timestamp") or "")
+                if ev_desc and not last_event:
+                    last_event = ev_desc[:140]
+                if not delivered_at and _map_envia_tracking_status(ev_desc) == "entregado" and ev_date:
+                    delivered_at = ev_date
+            if not delivered_at and status_mapped == "entregado":
+                for ev in reversed(events):
+                    if isinstance(ev, dict):
+                        ev_date = _parse_envia_timestamp_to_utc(ev.get("date") or ev.get("timestamp") or "")
+                        if ev_date:
+                            delivered_at = ev_date
+                            break
+
+        results[tn] = {
+            "tracking_number": tn,
+            "status_raw": status_raw,
+            "status_mapped": status_mapped,
+            "delivered_at": delivered_at,
+            "last_event": last_event,
+        }
+    return results

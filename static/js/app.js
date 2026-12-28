@@ -2008,7 +2008,7 @@
         </div>
         <div class="order-card-foot">
           <span><strong>${esc(order.customer_name)}</strong> · ${esc(order.customer_phone)} · ${esc(order.shipping_address)}</span>
-          <span>${esc(order.payment_method)}${(order.mp_payment_id || order.mp_preference_id) ? ` · MP #${esc(order.mp_payment_id || order.mp_preference_id)}` : ""} · ${esc(order.created_at)}</span>
+          <span>${esc(order.payment_method)}${(order.mp_payment_id || order.mp_preference_id) ? ` · MP #${esc(order.mp_payment_id || order.mp_preference_id)}` : ""} · ${esc(order.created_at)}${order.delivered_at ? ` · Entregado: ${esc(order.delivered_at)} UTC` : ""}</span>
         </div>
         ${
           order.tracking_number || hasActiveLabel || order.label_status === "cancelada"
@@ -2018,6 +2018,7 @@
                   ${order.label_status === "cancelada" ? `<span class="label-cancelled-badge">Guía cancelada (saldo devuelto a Envia)</span>` : ""}
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  ${allowManage && order.tracking_number && hasActiveLabel && order.status !== "cancelado" ? `<button type="button" class="btn btn-outline btn-sm" data-sync-track="${order.id}">Sincronizar rastreo</button>` : ""}
                   ${order.track_url && hasActiveLabel ? `<a class="btn btn-outline btn-sm" href="${esc(order.track_url)}" target="_blank" rel="noopener noreferrer">Rastrear envío</a>` : ""}
                   ${allowManage && hasActiveLabel ? `<a class="btn btn-gold btn-sm" href="${esc(order.label_url)}" target="_blank" rel="noopener noreferrer">Descargar guía PDF</a>` : ""}
                   ${allowManage && hasActiveLabel ? `<button class="btn btn-danger btn-sm" data-cancel-label="${order.id}" data-cancel-code="${esc(order.order_code)}">Cancelar guía</button>` : ""}
@@ -4098,6 +4099,25 @@
       const openClaimBtn = e.target.closest("[data-open-claim]");
       if (openClaimBtn) {
         openDamageClaimModal(openClaimBtn.dataset.openClaim, openClaimBtn.dataset.claimCode);
+        return;
+      }
+      const syncTrackBtn = e.target.closest("[data-sync-track]");
+      if (syncTrackBtn) {
+        const oid = syncTrackBtn.dataset.syncTrack;
+        const prev = syncTrackBtn.textContent;
+        syncTrackBtn.disabled = true;
+        syncTrackBtn.textContent = "Sincronizando…";
+        try {
+          const res = await api(`/api/manage/orders/${oid}/sync-tracking`, { method: "POST" });
+          const stText = res.tracking?.status_raw || res.order?.status || "Sin cambios";
+          toast(`Rastreo consultado: ${stText}`, "success");
+          await loadManageOrders();
+        } catch (err) {
+          toast(err.message, "error");
+        } finally {
+          syncTrackBtn.disabled = false;
+          syncTrackBtn.textContent = prev;
+        }
         return;
       }
       const saveClaimBtn = e.target.closest("[data-save-claim]");

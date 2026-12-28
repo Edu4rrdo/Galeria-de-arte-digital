@@ -83,6 +83,7 @@ from shipping_envia import (
     is_envia_configured,
     lookup_mx_postal_code,
     quote_shipping_rates,
+    track_shipments,
 )
 from payments_mp import (
     MercadoPagoError,
@@ -988,7 +989,7 @@ def csrf_protect():
         return None
     if not request.path.startswith("/api/"):
         return None
-    if request.path == "/api/webhooks/mercadopago":
+    if request.path in ("/api/webhooks/mercadopago", "/api/webhooks/envia"):
         return None
 
     allowed_hosts = {request.host.lower()}
@@ -4125,6 +4126,70 @@ def delete_address(addr_id: int):
         conn.close()
 
 
+_TRACK_SYNC_LAST: dict[int, float] = {}
+_TRACK_SYNC_TTL_SECONDS = 300
+
+
+def _apply_tracking_info_to_order(conn, order_row, info: dict) -> bool:
+    """Aplica el estado verificado de Envia.com a la orden sin retroceder estados."""
+    mapped = str(info.get("status_mapped") or "").strip()
+    cur_status = str(order_row["status"] or "")
+    oid = int(order_row["id"])
+    keys = order_row.keys()
+    cur_delivered_at = str(order_row["delivered_at"] or "") if "delivered_at" in keys else ""
+
+    if mapped == "entregado" and cur_status in ("confirmado", "enviado"):
+        deliv_ts = str(info.get("delivered_at") or "").strip() or utc_now()
+        conn.execute(
+            "UPDATE orders SET status = 'entregado', delivered_at = ? WHERE id = ?",
+            (cur_delivered_at or deliv_ts, oid),
+        )
+        _log_security_event("order_tracking_delivered", order_id=oid, delivered_at=cur_delivered_at or deliv_ts)
+        return True
+    if mapped == "enviado" and cur_status == "confirmado":
+        conn.execute("UPDATE orders SET status = 'enviado' WHERE id = ?", (oid,))
+        _log_security_event("order_tracking_shipped", order_id=oid)
+        return True
+    return False
+
+
+def _sync_tracking_for_orders(conn, order_rows, force: bool = False) -> tuple[bool, dict[int, dict]]:
+    """Sincroniza en lote guías activas contra Envia.com con throttle de 5 min."""
+    if not is_envia_configured() or not order_rows:
+        return False, {}
+    now_mono = time.monotonic()
+    candidates = []
+    for r in order_rows:
+        keys = r.keys()
+        tn = str(r["tracking_number"] or "").strip() if "tracking_number" in keys else ""
+        lst = str(r["label_status"] or "").strip() if "label_status" in keys else ""
+        st = str(r["status"] or "")
+        if not tn or lst == "cancelada" or st not in ("confirmado", "enviado"):
+            continue
+        oid = int(r["id"])
+        if not force and (now_mono - _TRACK_SYNC_LAST.get(oid, 0.0)) < _TRACK_SYNC_TTL_SECONDS:
+            continue
+        candidates.append((oid, tn, r))
+    if not candidates:
+        return False, {}
+
+    tnums = [tn for _, tn, _ in candidates]
+    tracked = track_shipments(tnums)
+    changed = False
+    info_by_order: dict[int, dict] = {}
+    for oid, tn, row in candidates:
+        _TRACK_SYNC_LAST[oid] = now_mono
+        info = tracked.get(tn)
+        if not info:
+            continue
+        info_by_order[oid] = info
+        if _apply_tracking_info_to_order(conn, row, info):
+            changed = True
+    if changed:
+        conn.commit()
+    return changed, info_by_order
+
+
 @app.route("/api/orders/mine")
 @require_auth
 def my_orders():
@@ -4135,6 +4200,15 @@ def my_orders():
             "SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC",
             (user["id"],),
         ).fetchall()
+        try:
+            changed, _ = _sync_tracking_for_orders(conn, rows, force=False)
+            if changed:
+                rows = conn.execute(
+                    "SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+                    (user["id"],),
+                ).fetchall()
+        except EnviaError as exc:
+            print(f"[AVISO SYNC RASTREO MINE] {exc}")
         return jsonify({"orders": [_serialize_order(conn, r) for r in rows]})
     finally:
         conn.close()
@@ -4742,6 +4816,12 @@ def manage_orders():
     conn = get_conn()
     try:
         rows = conn.execute("SELECT * FROM orders ORDER BY created_at DESC, id DESC").fetchall()
+        try:
+            changed, _ = _sync_tracking_for_orders(conn, rows, force=False)
+            if changed:
+                rows = conn.execute("SELECT * FROM orders ORDER BY created_at DESC, id DESC").fetchall()
+        except EnviaError as exc:
+            print(f"[AVISO SYNC RASTREO MANAGE] {exc}")
         return jsonify({"orders": [_serialize_order(conn, r) for r in rows]})
     finally:
         conn.close()
@@ -5055,6 +5135,101 @@ def manage_cancel_label(order_id: int):
             return jsonify({"error": "Este pedido no tiene una guía activa para cancelar."}), 400
         updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
         return jsonify({"order": _serialize_order(conn, updated), "cancel_result": res})
+    finally:
+        conn.close()
+
+
+@app.route("/api/manage/orders/<int:order_id>/sync-tracking", methods=["POST"])
+@require_roles("admin", "owner")
+def manage_sync_order_tracking(order_id: int):
+    if not is_envia_configured():
+        return jsonify({"error": "Envia.com no está configurado en el servidor."}), 503
+    conn = get_conn()
+    try:
+        order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        if order is None:
+            return jsonify({"error": "Pedido no encontrado."}), 404
+        keys = order.keys()
+        tn = str(order["tracking_number"] or "").strip() if "tracking_number" in keys else ""
+        lst = str(order["label_status"] or "").strip() if "label_status" in keys else ""
+        if not tn or lst == "cancelada":
+            return jsonify({"error": "Este pedido no tiene una guía activa para rastrear."}), 400
+        try:
+            _, info_map = _sync_tracking_for_orders(conn, [order], force=True)
+        except EnviaError as exc:
+            return jsonify({"error": str(exc)}), 502
+        updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        return jsonify(
+            {
+                "ok": True,
+                "order": _serialize_order(conn, updated),
+                "tracking": info_map.get(order_id) or {},
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/webhooks/envia", methods=["POST"])
+def envia_webhook():
+    limited = _enforce_rate_limit("envia_webhook", limit=30, window_seconds=60)
+    if limited:
+        return limited
+
+    secret = os.environ.get("ENVIA_WEBHOOK_SECRET", "").strip()
+    if secret:
+        provided = (
+            request.headers.get("X-Webhook-Token")
+            or request.args.get("token")
+            or ""
+        ).strip()
+        if not provided or not hmac.compare_digest(provided, secret):
+            _log_security_event("envia_webhook_invalid_token")
+            return jsonify({"error": "Token de webhook inválido."}), 401
+
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"ok": True, "ignored": "invalid_payload"})
+
+    shipment = payload.get("shipment") if isinstance(payload.get("shipment"), dict) else {}
+    data_obj = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    tn = str(
+        payload.get("trackingNumber")
+        or payload.get("tracking_number")
+        or shipment.get("tracking_number")
+        or shipment.get("trackingNumber")
+        or data_obj.get("trackingNumber")
+        or data_obj.get("tracking_number")
+        or ""
+    ).strip()
+    if not tn:
+        return jsonify({"ok": True, "ignored": "missing_tracking_number"})
+
+    conn = get_conn()
+    try:
+        order = conn.execute(
+            "SELECT * FROM orders WHERE tracking_number = ? AND label_status != 'cancelada' "
+            "AND status IN ('confirmado', 'enviado') ORDER BY id DESC LIMIT 1",
+            (tn,),
+        ).fetchone()
+        if order is None:
+            return jsonify({"ok": True, "ignored": "order_not_found"})
+        if not is_envia_configured():
+            return jsonify({"ok": True, "ignored": "envia_not_configured"})
+        # Seguridad anti-suplantación: siempre re-verifica el estado real contra la API de Envia.com
+        try:
+            changed, info_map = _sync_tracking_for_orders(conn, [order], force=True)
+        except EnviaError as exc:
+            _log_security_event("envia_webhook_verify_failed", tracking=tn)
+            return jsonify({"ok": False, "error": str(exc)}), 502
+        info = info_map.get(int(order["id"])) or {}
+        return jsonify(
+            {
+                "ok": True,
+                "updated": bool(changed),
+                "status": info.get("status_mapped") or "",
+            }
+        )
     finally:
         conn.close()
 
