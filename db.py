@@ -36,6 +36,8 @@ DEFAULT_SETTINGS = {
     "social_facebook": "https://www.facebook.com/profile.php?id=100058661873718",
     "social_tiktok": "https://www.tiktok.com/@galan.arte",
     "social_youtube": "https://www.youtube.com/@galanarte",
+    "meta_pixel_id": os.environ.get("META_PIXEL_ID", "").strip(),
+    "tiktok_pixel_id": os.environ.get("TIKTOK_PIXEL_ID", "").strip(),
     "origin_name": "Galería Galán",
     "origin_phone": "2290000000",
     "origin_street": "Av. Independencia",
@@ -330,6 +332,7 @@ def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
                 image_filename TEXT NOT NULL,
                 display_order INTEGER NOT NULL DEFAULT 0,
                 deleted_at TEXT NOT NULL DEFAULT '',
+                vip_until TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -371,6 +374,30 @@ def _migrate_users_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
     if "totp_last_step" not in existing:
         conn.execute("ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0")
+    if "terms_accepted_at" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN terms_accepted_at TEXT NOT NULL DEFAULT ''")
+    if "marketing_opt_in" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN marketing_opt_in INTEGER NOT NULL DEFAULT 0")
+
+
+def _migrate_email_verifications_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(email_verifications)").fetchall()
+    }
+    if "terms_accepted" not in existing:
+        conn.execute(
+            "ALTER TABLE email_verifications ADD COLUMN terms_accepted INTEGER NOT NULL DEFAULT 0"
+        )
+    if "marketing_opt_in" not in existing:
+        conn.execute(
+            "ALTER TABLE email_verifications ADD COLUMN marketing_opt_in INTEGER NOT NULL DEFAULT 0"
+        )
+
+
+def _migrate_artworks_vip_until(conn: sqlite3.Connection) -> None:
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(artworks)").fetchall()}
+    if "vip_until" not in existing:
+        conn.execute("ALTER TABLE artworks ADD COLUMN vip_until TEXT NOT NULL DEFAULT ''")
 
 
 def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
@@ -423,6 +450,8 @@ def init_db() -> None:
                 totp_secret TEXT NOT NULL DEFAULT '',
                 totp_enabled INTEGER NOT NULL DEFAULT 0,
                 totp_last_step INTEGER NOT NULL DEFAULT 0,
+                terms_accepted_at TEXT NOT NULL DEFAULT '',
+                marketing_opt_in INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
 
@@ -434,6 +463,8 @@ def init_db() -> None:
                 password_hash TEXT NOT NULL,
                 code_hash TEXT NOT NULL,
                 attempts INTEGER NOT NULL DEFAULT 0,
+                terms_accepted INTEGER NOT NULL DEFAULT 0,
+                marketing_opt_in INTEGER NOT NULL DEFAULT 0,
                 expires_at TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
@@ -446,6 +477,8 @@ def init_db() -> None:
                 email TEXT NOT NULL,
                 code_hash TEXT NOT NULL,
                 attempts INTEGER NOT NULL DEFAULT 0,
+                terms_accepted INTEGER NOT NULL DEFAULT 0,
+                marketing_opt_in INTEGER NOT NULL DEFAULT 0,
                 expires_at TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -459,6 +492,8 @@ def init_db() -> None:
                 new_email TEXT NOT NULL,
                 code_hash TEXT NOT NULL,
                 attempts INTEGER NOT NULL DEFAULT 0,
+                terms_accepted INTEGER NOT NULL DEFAULT 0,
+                marketing_opt_in INTEGER NOT NULL DEFAULT 0,
                 expires_at TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -495,6 +530,7 @@ def init_db() -> None:
                 image_filename TEXT NOT NULL,
                 display_order INTEGER NOT NULL DEFAULT 0,
                 deleted_at TEXT NOT NULL DEFAULT '',
+                vip_until TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -595,15 +631,30 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_user_addresses_user
                 ON user_addresses (user_id, is_default DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS vip_subscribers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                full_name TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'web',
+                is_active INTEGER NOT NULL DEFAULT 1,
+                unsubscribe_token TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_vip_subscribers_active
+                ON vip_subscribers (is_active, created_at DESC);
             """
         )
 
         _migrate_users_columns(conn)
+        _migrate_email_verifications_columns(conn)
         _migrate_orders_columns(conn)
         _migrate_artworks_status_check(conn)
         _migrate_artworks_slug(conn)
         _migrate_artworks_certificate_folio(conn)
         _migrate_artworks_deleted_at(conn)
+        _migrate_artworks_vip_until(conn)
 
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
@@ -726,3 +777,60 @@ def ensure_category(conn: sqlite3.Connection, name: str) -> str:
         (clean, int(max_order) + 1, utc_now()),
     )
     return clean
+
+
+def upsert_vip_subscriber(
+    conn: sqlite3.Connection,
+    email: str,
+    full_name: str = "",
+    source: str = "web",
+    is_active: int = 1,
+) -> tuple[dict, bool]:
+    """Inserta o actualiza un suscriptor en la Lista VIP. Devuelve (row_dict, already_active)."""
+    clean_email = str(email or "").strip().lower()[:160]
+    clean_name = re.sub(r"\s+", " ", str(full_name or "").strip())[:100]
+    clean_source = re.sub(r"[^a-zA-Z0-9_-]+", "", str(source or "web"))[:32] or "web"
+    now = utc_now()
+
+    existing = conn.execute(
+        "SELECT * FROM vip_subscribers WHERE LOWER(email) = LOWER(?)",
+        (clean_email,),
+    ).fetchone()
+    if existing is None:
+        token = secrets.token_urlsafe(24)
+        cur = conn.execute(
+            """
+            INSERT INTO vip_subscribers (
+                email, full_name, source, is_active, unsubscribe_token, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (clean_email, clean_name, clean_source, int(bool(is_active)), token, now, now),
+        )
+        row = conn.execute("SELECT * FROM vip_subscribers WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return dict(row), False
+
+    already_active = bool(existing["is_active"]) and bool(is_active)
+    token = (existing["unsubscribe_token"] or "").strip() or secrets.token_urlsafe(24)
+    new_name = clean_name or existing["full_name"] or ""
+    conn.execute(
+        """
+        UPDATE vip_subscribers
+           SET full_name = ?, is_active = ?, unsubscribe_token = ?, updated_at = ?
+         WHERE id = ?
+        """,
+        (new_name, int(bool(is_active)), token, now, existing["id"]),
+    )
+    row = conn.execute("SELECT * FROM vip_subscribers WHERE id = ?", (existing["id"],)).fetchone()
+    return dict(row), already_active
+
+
+def is_vip_email(conn: sqlite3.Connection, email: str) -> bool:
+    clean_email = str(email or "").strip().lower()
+    if not clean_email:
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM vip_subscribers WHERE LOWER(email) = LOWER(?) AND is_active = 1 LIMIT 1",
+        (clean_email,),
+    ).fetchone()
+    return row is not None

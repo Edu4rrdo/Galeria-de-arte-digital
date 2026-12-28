@@ -62,6 +62,8 @@
     manageUsers: [],
     manageOrders: [],
     manageCategories: [],
+    manageVip: [],
+    vipAccess: false,
     cropFile: null,
     cropImage: null,
     cropObjectUrl: "",
@@ -172,6 +174,7 @@
     bindEvents();
     try {
       state.config = await api("/api/public-config");
+      state.vipAccess = Boolean(state.config.vip_access);
     } catch {
       // Keep defaults
     }
@@ -180,9 +183,11 @@
     try {
       const me = await api("/api/auth/me");
       state.user = me.authenticated ? me.user : null;
+      if (typeof me.vip_access === "boolean") state.vipAccess = me.vip_access;
     } catch {
       state.user = null;
     }
+    syncVipBannerUI();
 
     syncAuthUI();
 
@@ -230,6 +235,7 @@
         const st = (res.mp_status || "").toLowerCase();
         if (st === "approved" || st === "processed") {
           toast(`¡Pago aprobado! Tu pedido ${res.order.order_code} está confirmado.`, "success");
+          window.GalanPixels?.purchase(res.order);
         } else if (["rejected", "cancelled", "canceled", "failed", "expired"].includes(st)) {
           toast(`El pago del pedido ${res.order.order_code} no fue aprobado.`, "error");
         } else {
@@ -820,12 +826,24 @@
     document.getElementById("exhibit-price").textContent =
       art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
 
+    const frameEl = document.getElementById("exhibit-frame");
+    if (frameEl) frameEl.classList.toggle("is-vip-locked", Boolean(art.vip_locked));
+    if (art.vip_active) {
+      statusEl.className = "status-badge vip";
+      statusEl.textContent = art.vip_locked
+        ? `VIP · ${fmtVipRemaining(art.vip_seconds_remaining)}`
+        : "Acceso VIP 24h";
+    }
+
     const favBtn = document.getElementById("exhibit-fav-btn");
     favBtn.classList.toggle("active", Boolean(art.is_favorite));
 
     const addBtn = document.getElementById("exhibit-add-btn");
     const inCart = state.cart.includes(art.id);
-    if (art.status !== "disponible") {
+    if (art.vip_locked) {
+      addBtn.disabled = false;
+      addBtn.textContent = "Desbloquear VIP";
+    } else if (art.status !== "disponible") {
       addBtn.disabled = true;
       addBtn.textContent =
         art.status === "vendida"
@@ -903,6 +921,32 @@
     return items;
   }
 
+  function fmtVipRemaining(secs) {
+    const s = Math.max(0, Number(secs || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.max(1, Math.floor((s % 3600) / 60));
+    if (h >= 1) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+
+  function syncVipBannerUI() {
+    const formWrap = document.getElementById("vip-form-wrap");
+    const activeBadge = document.getElementById("vip-active-badge");
+    const hasVip = Boolean(
+      state.vipAccess ||
+      (state.user && (state.user.marketing_opt_in || isManager()))
+    );
+    if (formWrap) formWrap.classList.toggle("hidden", hasVip);
+    if (activeBadge) activeBadge.classList.toggle("hidden", !hasVip);
+  }
+
+  function scrollToVipForm() {
+    const el = document.getElementById("vip-banner-section");
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => document.getElementById("vip-email")?.focus(), 450);
+  }
+
   function renderCatalog() {
     const items = getFilteredCatalog();
     const availableCount = items.filter((i) => i.status === "disponible").length;
@@ -918,8 +962,9 @@
     grid.innerHTML = items
       .map((art) => {
         const inCart = state.cart.includes(art.id);
-        const btnLabel =
-          art.status !== "disponible"
+        const btnLabel = art.vip_locked
+          ? "Acceso VIP"
+          : art.status !== "disponible"
             ? art.status === "vendida"
               ? "Vendida"
               : art.status === "exhibicion"
@@ -927,12 +972,19 @@
                 : "Reservada"
             : inCart ? "En carrito" : "Agregar";
         const priceDisplay = art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
+        const badgeHtml = art.vip_active
+          ? `<span class="status-badge vip">${art.vip_locked ? `VIP · ${fmtVipRemaining(art.vip_seconds_remaining)}` : "VIP 24h"}</span>`
+          : `<span class="status-badge ${art.status}">${statusLabel(art.status)}</span>`;
+        const vipOverlay = art.vip_locked
+          ? `<div class="vip-locked-overlay"><span>★ Estreno VIP</span><small>Abre al público en ${fmtVipRemaining(art.vip_seconds_remaining)}</small></div>`
+          : "";
         return `
-        <article class="art-card">
+        <article class="art-card ${art.vip_locked ? "is-vip-locked" : ""}">
           <div class="art-card-media" data-open-art="${art.id}">
             <img src="${art.thumb_url}" alt="${esc(art.title)} — ${esc(art.artist)}" loading="lazy" decoding="async">
+            ${vipOverlay}
             <div class="art-card-badges">
-              <span class="status-badge ${art.status}">${statusLabel(art.status)}</span>
+              ${badgeHtml}
               <button class="icon-btn fav-btn ${art.is_favorite ? "active" : ""}" data-fav-art="${art.id}" title="Favorito" aria-label="Favorito">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
               </button>
@@ -944,8 +996,8 @@
             <p class="art-card-meta">${esc(art.dimensions)} · ${esc(art.technique)}</p>
             <div class="art-card-footer">
               <span class="art-card-price">${priceDisplay}</span>
-              <button class="btn ${art.status === "disponible" ? "btn-gold" : "btn-ghost"} btn-sm"
-                data-add-cart="${art.id}" ${art.status !== "disponible" ? "disabled" : ""}>
+              <button class="btn ${art.vip_locked || art.status === "disponible" ? "btn-gold" : "btn-ghost"} btn-sm"
+                data-add-cart="${art.id}" ${!art.vip_locked && art.status !== "disponible" ? "disabled" : ""}>
                 ${btnLabel}
               </button>
             </div>
@@ -984,7 +1036,10 @@
       art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
 
     const addBtn = document.getElementById("modal-art-add-btn");
-    if (art.status !== "disponible") {
+    if (art.vip_locked) {
+      addBtn.disabled = false;
+      addBtn.textContent = "Desbloquear acceso VIP (gratis)";
+    } else if (art.status !== "disponible") {
       addBtn.disabled = true;
       addBtn.textContent =
         art.status === "vendida"
@@ -1006,6 +1061,7 @@
     setDetailVisualMode("original");
     setModalZoom(1);
     openModal("artwork-modal");
+    window.GalanPixels?.viewContent(art);
     const closeBtn = document.querySelector("#artwork-modal .modal-close");
     if (closeBtn) closeBtn.focus();
   }
@@ -1162,6 +1218,8 @@
     document.getElementById("account-summary-role").textContent = state.user.role_label;
 
     document.getElementById("acc-full-name").value = state.user.full_name;
+    const accMkt = document.getElementById("acc-marketing-optin");
+    if (accMkt) accMkt.checked = Boolean(state.user.marketing_opt_in);
     document.getElementById("acc-profile-error").classList.add("hidden");
     document.getElementById("acc-email-error").classList.add("hidden");
     document.getElementById("acc-email-verify-error").classList.add("hidden");
@@ -1385,7 +1443,17 @@
   // ---- Cart & Checkout ----
   function addToCart(artworkId) {
     const art = state.artworks.find((a) => a.id === artworkId);
-    if (!art || art.status !== "disponible") {
+    if (!art) {
+      toast("Esta obra no está disponible.", "error");
+      return;
+    }
+    if (art.vip_locked) {
+      closeModal("artwork-modal");
+      scrollToVipForm();
+      toast("Únete gratis a la Lista VIP para desbloquear esta obra 24h antes.", "info");
+      return;
+    }
+    if (art.status !== "disponible") {
       toast("Esta obra no está disponible.", "error");
       return;
     }
@@ -1404,6 +1472,7 @@
     state.shippingRates = [];
     state.selectedRate = null;
     saveCart();
+    window.GalanPixels?.addToCart(art);
     toast(`“${art.title}” agregada al carrito.`, "success");
     renderVirtualRoom();
     renderCatalog();
@@ -1431,6 +1500,11 @@
       showAuthGate("login");
       toast("Inicia sesión para ver tu carrito y comprar.", "info");
       return;
+    }
+    const items = state.cart.map((id) => state.artworks.find((a) => a.id === id)).filter(Boolean);
+    if (items.length) {
+      const total = items.reduce((s, it) => s + Number(it.price_mxn || 0), 0);
+      window.GalanPixels?.initiateCheckout(items, total);
     }
     switchView("cart");
   }
@@ -1653,6 +1727,7 @@
       state.selectedRate = null;
       state.lastQuotedKey = "";
       saveCart();
+      window.GalanPixels?.purchase(res.order);
       await loadArtworks();
 
       document.getElementById("cart-layout").classList.add("hidden");
@@ -1840,6 +1915,7 @@
       await Promise.all([loadManageCategories(), loadManageTrash()]);
     }
     if (tab === "orders") await loadManageOrders();
+    if (tab === "vip") await loadManageVip();
     if (tab === "users" && isAdmin()) await loadAdminUsers();
   }
 
@@ -1903,6 +1979,10 @@
         Boolean(s.shipping_insured_default !== false);
       document.getElementById("set-auto-generate-label").checked =
         Boolean(s.auto_generate_label !== false);
+      const metaEl = document.getElementById("set-meta-pixel");
+      const ttEl = document.getElementById("set-tiktok-pixel");
+      if (metaEl) metaEl.value = s.meta_pixel_id || "";
+      if (ttEl) ttEl.value = s.tiktok_pixel_id || "";
     } catch (err) {
       toast(err.message, "error");
     }
@@ -2068,6 +2148,63 @@
     } catch (err) {
       toast(err.message, "error");
     }
+  }
+
+  async function loadManageVip() {
+    try {
+      const res = await api("/api/manage/vip");
+      state.manageVip = res.subscribers || [];
+      const kpi = document.getElementById("vip-kpi-grid");
+      if (kpi) {
+        kpi.innerHTML = `
+          <div class="kpi-card">
+            <div class="kpi-label">Suscriptores activos</div>
+            <div class="kpi-value">${res.active_count || 0}</div>
+            <div class="kpi-sub">Con acceso anticipado 24h</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Total registrados</div>
+            <div class="kpi-value">${res.total_count || 0}</div>
+            <div class="kpi-sub">Histórico de Lista VIP y registro</div>
+          </div>`;
+      }
+      const sel = document.getElementById("vip-notify-artwork");
+      if (sel) {
+        sel.innerHTML = state.artworks
+          .map((a) => `<option value="${a.id}">${esc(a.title)}${a.vip_active ? " ★ VIP" : ""}</option>`)
+          .join("");
+      }
+      renderManageVip();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderManageVip() {
+    const tbody = document.getElementById("manage-vip-tbody");
+    if (!tbody) return;
+    const q = (document.getElementById("manage-vip-search")?.value || "").trim().toLowerCase();
+    const list = state.manageVip.filter((s) => {
+      if (!q) return true;
+      return `${s.email} ${s.full_name} ${s.source}`.toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:22px">Sin suscriptores en la Lista VIP todavía.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = list
+      .map(
+        (s) => `
+        <tr>
+          <td><strong>${esc(s.email)}</strong></td>
+          <td>${esc(s.full_name || "—")}</td>
+          <td>${esc(s.source)}</td>
+          <td><span class="status-badge ${s.is_active ? "disponible" : "cancelado"}">${s.is_active ? "Activo" : "Baja"}</span></td>
+          <td class="muted" style="font-size:12px">${esc(s.created_at)}</td>
+          <td><button type="button" class="btn btn-danger btn-sm" data-del-vip="${s.id}">Eliminar</button></td>
+        </tr>`
+      )
+      .join("");
   }
 
   function renderManageArtworks() {
@@ -2359,6 +2496,8 @@
       : (state.config.artist?.name || "Humberto Batista Galán");
     document.getElementById("af-description").value = art ? art.description : "";
     document.getElementById("af-featured").checked = Boolean(art && art.featured);
+    const vipChk = document.getElementById("af-vip-24h");
+    if (vipChk) vipChk.checked = Boolean(art && art.vip_active);
     openModal("artwork-form-modal");
   }
 
@@ -2387,6 +2526,8 @@
     fd.append("artist", document.getElementById("af-artist").value.trim());
     fd.append("description", document.getElementById("af-description").value.trim());
     fd.append("featured", document.getElementById("af-featured").checked ? "true" : "false");
+    const vipChk = document.getElementById("af-vip-24h");
+    if (vipChk) fd.append("vip_early_access", vipChk.checked ? "true" : "false");
 
     const fileInput = document.getElementById("af-image");
     if (fileInput.files && fileInput.files[0]) {
@@ -2469,6 +2610,8 @@
           origin_state: document.getElementById("set-origin-state").value.trim().toUpperCase(),
           shipping_insured_default: document.getElementById("set-shipping-insured-default").checked,
           auto_generate_label: document.getElementById("set-auto-generate-label").checked,
+          meta_pixel_id: (document.getElementById("set-meta-pixel")?.value || "").trim(),
+          tiktok_pixel_id: (document.getElementById("set-tiktok-pixel")?.value || "").trim(),
         },
       });
       state.config = { ...state.config, ...res.settings };
@@ -2820,6 +2963,8 @@
             username: document.getElementById("reg-username").value.trim(),
             email,
             password: document.getElementById("reg-password").value,
+            accept_terms: Boolean(document.getElementById("reg-accept-terms").checked),
+            marketing_opt_in: Boolean(document.getElementById("reg-marketing-optin").checked),
           },
         });
         if (res.verification_required) {
@@ -2827,6 +2972,9 @@
           showVerifyStep(res.email || email, res.cooldown_seconds || 60);
         } else if (res.authenticated && res.user) {
           state.user = res.user;
+          if (typeof res.vip_access === "boolean") state.vipAccess = res.vip_access;
+          syncVipBannerUI();
+          window.GalanPixels?.completeRegistration();
           await completeAuthFlow("¡Cuenta creada correctamente!");
         }
       } catch (err) {
@@ -2858,6 +3006,9 @@
         });
         state.user = res.user;
         state.pendingVerifyEmail = "";
+        if (typeof res.vip_access === "boolean") state.vipAccess = res.vip_access;
+        syncVipBannerUI();
+        window.GalanPixels?.completeRegistration();
         await completeAuthFlow("¡Correo verificado! Tu cuenta está activa.");
       } catch (err) {
         errEl.textContent = err.message;
@@ -3003,8 +3154,13 @@
       try {
         const res = await api("/api/account/profile", {
           method: "PATCH",
-          json: { full_name: document.getElementById("acc-full-name").value.trim() },
+          json: {
+            full_name: document.getElementById("acc-full-name").value.trim(),
+            marketing_opt_in: Boolean(document.getElementById("acc-marketing-optin")?.checked),
+          },
         });
+        if (typeof res.vip_access === "boolean") state.vipAccess = res.vip_access;
+        syncVipBannerUI();
         state.user = res.user;
         syncAuthUI();
         renderAccountView();
@@ -3485,6 +3641,69 @@
     document.getElementById("zoom-lb-out").addEventListener("click", () => setLbZoom(state.lbZoom - 0.6));
     document.getElementById("zoom-lb-reset").addEventListener("click", () => setLbZoom(1));
     document.getElementById("cdm-confirm-btn").addEventListener("click", confirmPendingDelete);
+    document.getElementById("open-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
+    document.getElementById("footer-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
+    document.getElementById("vip-subscribe-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msgEl = document.getElementById("vip-subscribe-msg");
+      const btn = document.getElementById("vip-submit-btn");
+      if (msgEl) msgEl.classList.add("hidden");
+      btn.disabled = true;
+      try {
+        const res = await api("/api/vip/subscribe", {
+          method: "POST",
+          json: {
+            full_name: (document.getElementById("vip-name")?.value || "").trim(),
+            email: (document.getElementById("vip-email")?.value || "").trim(),
+          },
+        });
+        state.vipAccess = Boolean(res.vip_access);
+        syncVipBannerUI();
+        window.GalanPixels?.lead("vip_form");
+        toast(
+          res.already_subscribed
+            ? "Tu correo ya tenía acceso VIP anticipado."
+            : "¡Bienvenido a la Lista VIP! Ya tienes acceso anticipado 24h.",
+          "success"
+        );
+        await loadArtworks();
+      } catch (err) {
+        if (msgEl) {
+          msgEl.textContent = err.message;
+          msgEl.className = "vip-subscribe-msg is-error";
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("manage-vip-search")?.addEventListener("input", renderManageVip);
+    document.getElementById("vip-notify-send-btn")?.addEventListener("click", async () => {
+      const artId = Number(document.getElementById("vip-notify-artwork")?.value || 0);
+      if (!artId) return;
+      if (!confirm("¿Enviar correo de acceso anticipado VIP a todos los suscriptores activos?")) return;
+      const btn = document.getElementById("vip-notify-send-btn");
+      btn.disabled = true;
+      try {
+        const res = await api(`/api/manage/vip/notify-artwork/${artId}`, { method: "POST" });
+        toast(`Aviso VIP en envío para ${res.queued} suscriptor(es).`, "success");
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("manage-vip-tbody")?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-vip]");
+      if (!btn) return;
+      if (!confirm("¿Eliminar este suscriptor de la Lista VIP?")) return;
+      try {
+        await api(`/api/manage/vip/${btn.dataset.delVip}`, { method: "DELETE" });
+        toast("Suscriptor eliminado.", "success");
+        await loadManageVip();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
     document.getElementById("af-image").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       handleCropFileSelected(file || null);

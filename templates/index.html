@@ -26,9 +26,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=19">
+  <link rel="stylesheet" href="/static/css/styles.css?v=20">
 </head>
-<body data-initial-slug="{{ initial_artwork_slug or '' }}">
+<body data-initial-slug="{{ initial_artwork_slug or '' }}" data-meta-pixel="{{ meta_pixel_id or '' }}" data-tiktok-pixel="{{ tiktok_pixel_id or '' }}">
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
@@ -122,6 +122,16 @@
         <div class="field">
           <label for="reg-password">Contraseña (mín. 8 caracteres)</label>
           <input id="reg-password" name="password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
+        </div>
+        <div class="legal-checks">
+          <label class="check-line">
+            <input id="reg-accept-terms" type="checkbox" required>
+            <span>Acepto los <button type="button" id="open-terms-btn" class="inline-link-btn">Términos y Condiciones y Aviso de Privacidad</button> <strong class="req-star">*</strong></span>
+          </label>
+          <label class="check-line">
+            <input id="reg-marketing-optin" type="checkbox">
+            <span>Quiero recibir correos de promociones, nuevas obras y acceso anticipado VIP (opcional)</span>
+          </label>
         </div>
         <div id="register-error" class="form-error hidden" role="alert"></div>
         <p id="reg-email-note" class="otp-info-note hidden"></p>
@@ -478,8 +488,12 @@
                 <label for="acc-full-name">Nombre completo</label>
                 <input id="acc-full-name" type="text" minlength="2" maxlength="80" required>
               </div>
+              <label class="toggle-row" style="margin:6px 0 12px">
+                <input id="acc-marketing-optin" type="checkbox">
+                <span>Recibir promociones, avisos de nuevas obras y acceso VIP 24h</span>
+              </label>
               <div id="acc-profile-error" class="form-error hidden" role="alert"></div>
-              <button type="submit" id="acc-profile-btn" class="btn btn-gold">Guardar nombre</button>
+              <button type="submit" id="acc-profile-btn" class="btn btn-gold">Guardar cambios</button>
             </form>
           </div>
 
@@ -716,6 +730,7 @@
             <button class="manage-tab active" data-manage-tab="overview">Resumen</button>
             <button class="manage-tab" data-manage-tab="artworks">Obras</button>
             <button class="manage-tab" data-manage-tab="orders">Pedidos</button>
+            <button class="manage-tab" data-manage-tab="vip">Lista VIP</button>
             <button class="manage-tab" data-manage-tab="settings">Configuración</button>
             <button class="manage-tab hidden" data-manage-tab="users" id="manage-users-tab">Usuarios</button>
           </div>
@@ -793,6 +808,40 @@
             <button id="refresh-manage-orders" class="btn btn-outline btn-sm">Actualizar</button>
           </div>
           <div id="manage-orders-list" class="orders-list"></div>
+        </div>
+
+        <!-- Tab: Lista VIP -->
+        <div class="manage-pane" id="manage-pane-vip">
+          <div class="kpi-grid" id="vip-kpi-grid" style="margin-bottom:16px"></div>
+          <div class="pane-toolbar" style="flex-wrap:wrap;gap:10px">
+            <input id="manage-vip-search" type="search" class="toolbar-input" placeholder="Buscar suscriptor por correo o nombre…">
+            <a href="/api/manage/vip/export.csv" class="btn btn-outline btn-sm" id="vip-export-csv-btn">Exportar CSV</a>
+          </div>
+          <div class="vip-notify-box">
+            <div>
+              <strong>Avisar estreno VIP por correo (acceso 24h)</strong>
+              <p class="muted" style="font-size:12px;margin:2px 0 0">Envía un correo a todos los suscriptores activos con el enlace directo a la obra seleccionada.</p>
+            </div>
+            <div class="vip-notify-controls">
+              <select id="vip-notify-artwork" class="toolbar-input" style="min-width:220px"></select>
+              <button type="button" id="vip-notify-send-btn" class="btn btn-gold btn-sm">Enviar aviso VIP</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Correo</th>
+                  <th>Nombre</th>
+                  <th>Origen</th>
+                  <th>Estado</th>
+                  <th>Fecha</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="manage-vip-tbody"></tbody>
+            </table>
+          </div>
         </div>
 
         <!-- Tab: Configuración -->
@@ -925,6 +974,20 @@
               <span><strong>Generar guía PDF automáticamente al confirmar Mercado Pago</strong> — se descuenta de tu saldo en Envia.com al aprobarse el pago. Si el pedido se cancela antes del escaneo, la guía se anula automáticamente.</span>
             </label>
 
+            <hr class="settings-divider">
+            <h3 class="settings-subtitle">Píxeles de Publicidad (Meta y TikTok)</h3>
+            <p class="muted" style="font-size:12px;margin:-8px 0 14px">Aunque todavía no inviertas en anuncios, los píxeles aprenden qué obras ven tus visitantes para crear campañas de retargeting cuando decidas activarlos.</p>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-meta-pixel">Meta Pixel ID (solo números, opcional)</label>
+                <input id="set-meta-pixel" type="text" inputmode="numeric" maxlength="25" placeholder="ej. 123456789012345">
+              </div>
+              <div class="field">
+                <label for="set-tiktok-pixel">TikTok Pixel ID (alfanumérico, opcional)</label>
+                <input id="set-tiktok-pixel" type="text" maxlength="40" placeholder="ej. C8A1B2C3D4E5F6G7H8I9">
+              </div>
+            </div>
+
             <button type="submit" class="btn btn-gold">Guardar configuración</button>
           </form>
         </div>
@@ -954,11 +1017,38 @@
       </section>
     </main>
 
+    <!-- Captura discreta de correos / Lista VIP -->
+    <section id="vip-banner-section" class="vip-banner-section" aria-label="Lista VIP de nuevas obras">
+      <div class="vip-banner-inner">
+        <div class="vip-banner-copy">
+          <p class="eyebrow" style="margin-bottom:4px">LISTA VIP · ACCESO 24 HORAS ANTES</p>
+          <h3>Recibe aviso de nuevas obras y exposiciones privadas</h3>
+          <p class="muted">Suscríbete gratis para entrar 24 horas antes en cada estreno y recibir invitaciones privadas.</p>
+        </div>
+        <div id="vip-form-wrap">
+          <form id="vip-subscribe-form" class="vip-subscribe-form" autocomplete="on">
+            <input id="vip-name" type="text" maxlength="80" placeholder="Tu nombre (opcional)">
+            <input id="vip-email" type="email" maxlength="160" placeholder="tu@correo.com" required>
+            <button type="submit" id="vip-submit-btn" class="btn btn-gold">Unirme al acceso VIP</button>
+          </form>
+          <p id="vip-subscribe-msg" class="vip-subscribe-msg hidden" role="status"></p>
+        </div>
+        <div id="vip-active-badge" class="vip-active-badge hidden">
+          <span>★</span> Ya tienes <strong>acceso VIP anticipado (24h)</strong> a nuevos estrenos y exposiciones privadas.
+        </div>
+      </div>
+    </section>
+
     <footer class="site-footer" aria-label="Pie de página">
       <div class="site-footer-inner">
         <div class="site-footer-brand">
           <strong id="footer-brand">Galería Galán</strong>
           <span class="muted" id="footer-artist">Colección curada por Humberto Batista Galán</span>
+          <div class="footer-legal-links">
+            <button type="button" id="footer-terms-btn" class="inline-link-btn">Términos y Condiciones</button>
+            <span class="muted">·</span>
+            <a href="/terminos" class="inline-link-anchor">Aviso de Privacidad</a>
+          </div>
         </div>
         <div class="site-footer-social" aria-label="Redes sociales de la galería">
           <a id="footer-social-fb" class="social-pill" href="https://www.facebook.com/profile.php?id=100058661873718" target="_blank" rel="noopener noreferrer" aria-label="Facebook">
@@ -1199,6 +1289,10 @@
           <input id="af-featured" type="checkbox">
           <span>Marcar como obra destacada</span>
         </label>
+        <label class="toggle-row">
+          <input id="af-vip-24h" type="checkbox">
+          <span>Estreno VIP (acceso anticipado 24 horas para suscriptores)</span>
+        </label>
         <div id="af-error" class="form-error hidden"></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-close-modal="artwork-form-modal">Cancelar</button>
@@ -1295,6 +1389,35 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=23"></script>
+  <!-- Modal: Términos y Condiciones y Aviso de Privacidad -->
+  <div id="terms-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="terms-modal-title">
+    <div class="modal-backdrop" data-close-modal="terms-modal"></div>
+    <div class="modal-panel terms-modal-panel">
+      <button type="button" class="modal-close" data-close-modal="terms-modal" aria-label="Cerrar">&times;</button>
+      <p class="eyebrow">INFORMACIÓN LEGAL</p>
+      <h3 id="terms-modal-title">Términos y Condiciones y Aviso de Privacidad</h3>
+      <div class="terms-body">
+        <p class="muted" style="font-size:12px">Última actualización: diciembre 2026 · Responsable: <strong>Galería Galán</strong> (Veracruz, México).</p>
+        <h4>1. Uso del sitio y cuentas</h4>
+        <p>Al crear una cuenta aceptas proporcionar información veraz y resguardar tus credenciales. Las compras, favoritos, direcciones guardadas y el panel de gestión requieren iniciar sesión.</p>
+        <h4>2. Obras originales y disponibilidad</h4>
+        <p>Cada obra publicada es una pieza física única (1/1), salvo que se indique lo contrario. Las piezas marcadas como «Solo exhibición» no están a la venta. Los colores reales pueden variar ligeramente respecto a la pantalla.</p>
+        <h4>3. Precios, pagos y reservas</h4>
+        <p>Los precios se expresan en pesos mexicanos (MXN) e incluyen el certificado correspondiente. Los pagos en línea se procesan de forma segura con Mercado Pago (tarjeta, SPEI, MSI u OXXO).</p>
+        <h4>4. Envíos asegurados y cancelaciones</h4>
+        <p>Los envíos nacionales se cotizan por código postal mediante Envia.com en empaque reforzado. Cualquier cancelación posterior a la emisión de guía deberá solicitarse antes de entregar la obra a la paquetería.</p>
+        <h4>5. Certificados y propiedad intelectual</h4>
+        <p>Las obras de Humberto Batista Galán incluyen Certificado de Autenticidad; las obras de otros artistas incluyen Certificado de Procedencia y registro en catálogo. Todos los derechos de autor pertenecen a su respectivo titular.</p>
+        <h4>6. Aviso de Privacidad y comunicaciones</h4>
+        <p>Tus datos personales se usan únicamente para gestionar tu cuenta, pedidos, envíos y certificados. Solo recibirás correos promocionales, invitaciones privadas o acceso anticipado VIP si lo autorizas voluntariamente. Puedes darte de baja en cualquier momento desde el enlace en cada correo o desde <em>Mi Cuenta</em>. <a href="/terminos" target="_blank" rel="noopener noreferrer">Ver versión completa</a>.</p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-gold" data-close-modal="terms-modal">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/pixels.js?v=1"></script>
+  <script src="/static/js/app.js?v=24"></script>
 </body>
 </html>

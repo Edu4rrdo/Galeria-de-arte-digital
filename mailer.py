@@ -504,3 +504,121 @@ def send_order_notification_email(
         event=event,
     )
     _send_email(to_email, subject, text_body, html_body, gallery_name)
+
+
+def send_vip_welcome_email(
+    to_email: str,
+    full_name: str = "",
+    gallery_name: str = "Galería Galán",
+    base_url: str = "",
+    unsubscribe_token: str = "",
+) -> None:
+    safe_gallery = html.escape(gallery_name)
+    greeting = f"Hola {html.escape(full_name)}," if full_name else "Hola,"
+    plain_greeting = f"Hola {full_name}," if full_name else "Hola,"
+    clean_base = (base_url or "").rstrip("/")
+    unsub_url = f"{clean_base}/api/vip/unsubscribe/{unsubscribe_token}" if (clean_base and unsubscribe_token) else ""
+    gallery_url = f"{clean_base}/" if clean_base else ""
+
+    cta_html = (
+        f'<p style="margin:24px 0 0"><a href="{html.escape(gallery_url)}" '
+        f'style="display:inline-block;padding:12px 22px;background:#c9a66b;color:#141210;'
+        f'text-decoration:none;border-radius:999px;font-weight:600;font-size:14px">'
+        f'Explorar la galería</a></p>'
+        if gallery_url
+        else ""
+    )
+    unsub_html = (
+        f'<p style="margin:22px 0 0;font-size:11px;color:#8e8678">'
+        f'Puedes darte de baja en cualquier momento en '
+        f'<a href="{html.escape(unsub_url)}" style="color:#c9a66b">este enlace</a>.</p>'
+        if unsub_url
+        else ""
+    )
+
+    subject = f"Bienvenido a la Lista VIP — {gallery_name}"
+    text_body = (
+        f"{plain_greeting}\n\n"
+        f"Ya formas parte de la Lista VIP de {gallery_name}. "
+        f"Tendrás acceso anticipado 24 horas antes en cada nuevo estreno y avisos de exposiciones privadas.\n"
+        + (f"\nExplorar: {gallery_url}\n" if gallery_url else "")
+        + (f"\nCancelar suscripción: {unsub_url}\n" if unsub_url else "")
+    )
+    html_body = f"""<!doctype html>
+<html lang="es"><body style="margin:0;padding:24px;background:#0d0c0a;font-family:Arial,sans-serif;color:#f5f0e6">
+  <div style="max-width:540px;margin:0 auto;padding:28px 26px;background:#171512;border:1px solid #3c3426;border-radius:14px">
+    <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#c9a66b">Acceso VIP · {safe_gallery}</p>
+    <h1 style="margin:0 0 14px;font-size:22px;font-weight:600;color:#fff7e8">Bienvenido a la Lista VIP</h1>
+    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#d6cec0">{greeting}</p>
+    <p style="margin:0;font-size:14px;line-height:1.6;color:#d6cec0">
+      A partir de ahora recibirás avisos de nuevas obras, promociones exclusivas y
+      <strong style="color:#e5c890">acceso anticipado 24 horas antes</strong> en cada estreno privado de {safe_gallery}.
+    </p>
+    {cta_html}
+    {unsub_html}
+  </div>
+</body></html>"""
+    _send_email(to_email, subject, text_body, html_body, gallery_name)
+
+
+def send_vip_early_access_email(
+    to_email: str,
+    full_name: str,
+    artwork: dict,
+    gallery_name: str = "Galería Galán",
+    base_url: str = "",
+    unsubscribe_token: str = "",
+) -> None:
+    safe_gallery = html.escape(gallery_name)
+    title = str(artwork.get("title") or "Nueva obra")
+    dimensions = str(artwork.get("dimensions") or "")
+    technique = str(artwork.get("technique") or "")
+    slug = str(artwork.get("slug") or "")
+    price_val = artwork.get("price_mxn")
+    status = str(artwork.get("status") or "disponible")
+    price_text = "" if status == "exhibicion" or price_val is None else f"${float(price_val):,.0f} MXN"
+
+    clean_base = (base_url or "").rstrip("/")
+    art_url = f"{clean_base}/obra/{slug}" if (clean_base and slug) else f"{clean_base}/"
+    unsub_url = f"{clean_base}/api/vip/unsubscribe/{unsubscribe_token}" if (clean_base and unsubscribe_token) else ""
+
+    greeting = f"Hola {html.escape(full_name)}," if full_name else "Hola,"
+    plain_greeting = f"Hola {full_name}," if full_name else "Hola,"
+    meta_parts = [p for p in (dimensions, technique, price_text) if p]
+    meta_line = " · ".join(meta_parts)
+
+    subject = f"Estreno VIP (24h antes): {title} — {gallery_name}"
+    text_body = (
+        f"{plain_greeting}\n\n"
+        f"Como miembro de la Lista VIP de {gallery_name}, tienes acceso anticipado por 24 horas a:\n"
+        f"{title}\n"
+        f"{meta_line}\n\n"
+        f"Ver obra: {art_url}\n"
+        + (f"\nCancelar suscripción: {unsub_url}\n" if unsub_url else "")
+    )
+    unsub_html = (
+        f'<p style="margin:22px 0 0;font-size:11px;color:#8e8678">'
+        f'¿No deseas recibir más avisos? '
+        f'<a href="{html.escape(unsub_url)}" style="color:#c9a66b">Darse de baja</a>.</p>'
+        if unsub_url
+        else ""
+    )
+    html_body = f"""<!doctype html>
+<html lang="es"><body style="margin:0;padding:24px;background:#0d0c0a;font-family:Arial,sans-serif;color:#f5f0e6">
+  <div style="max-width:540px;margin:0 auto;padding:28px 26px;background:#171512;border:1px solid #3c3426;border-radius:14px">
+    <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#c9a66b">Acceso Anticipado VIP · 24 Horas</p>
+    <h1 style="margin:0 0 10px;font-size:22px;font-weight:600;color:#fff7e8">{html.escape(title)}</h1>
+    <p style="margin:0 0 12px;font-size:13px;color:#c9a66b">{html.escape(meta_line)}</p>
+    <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#d6cec0">
+      {greeting} Esta pieza ya está disponible exclusivamente para nuestra Lista VIP antes de su apertura pública en {safe_gallery}.
+    </p>
+    <p style="margin:0">
+      <a href="{html.escape(art_url)}"
+         style="display:inline-block;padding:12px 22px;background:#c9a66b;color:#141210;text-decoration:none;border-radius:999px;font-weight:600;font-size:14px">
+        Ver obra ahora
+      </a>
+    </p>
+    {unsub_html}
+  </div>
+</body></html>"""
+    _send_email(to_email, subject, text_body, html_body, gallery_name)
