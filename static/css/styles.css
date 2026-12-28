@@ -2010,6 +2010,39 @@ select optgroup {
   cursor: crosshair;
 }
 
+/* Indicador visual de carga al publicar / actualizar obra */
+.upload-progress-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(201, 166, 107, 0.1);
+  border: 1px solid rgba(201, 166, 107, 0.35);
+  color: var(--gold-bright);
+  font-size: 13px;
+}
+
+.btn-spinner {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(229, 200, 144, 0.25);
+  border-top-color: var(--gold-bright);
+  animation: galan-spin 0.75s linear infinite;
+}
+
+@keyframes galan-spin {
+  to { transform: rotate(360deg); }
+}
+
+#af-submit-btn[disabled] {
+  cursor: wait;
+  opacity: 0.72;
+}
+
 /* Términos y Condiciones + Opt-in promocional */
 .legal-checks {
   display: flex;

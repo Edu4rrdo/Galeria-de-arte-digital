@@ -2631,11 +2631,26 @@
       : (state.config.artist?.name || "Humberto Batista Galán");
     document.getElementById("af-description").value = art ? art.description : "";
     document.getElementById("af-featured").checked = Boolean(art && art.featured);
+    const statusBox = document.getElementById("af-upload-status");
+    if (statusBox) statusBox.classList.add("hidden");
+    const submitBtn = document.getElementById("af-submit-btn");
+    const cancelBtn = document.getElementById("af-cancel-btn");
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Guardar obra";
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
     openModal("artwork-form-modal");
   }
 
   async function saveArtworkForm(e) {
     e.preventDefault();
+    const submitBtn = document.getElementById("af-submit-btn");
+    const cancelBtn = document.getElementById("af-cancel-btn");
+    const statusBox = document.getElementById("af-upload-status");
+    const statusText = document.getElementById("af-upload-status-text");
+    if (submitBtn && submitBtn.disabled) return;
+
     const errEl = document.getElementById("af-error");
     errEl.classList.add("hidden");
 
@@ -2661,7 +2676,8 @@
     fd.append("featured", document.getElementById("af-featured").checked ? "true" : "false");
 
     const fileInput = document.getElementById("af-image");
-    if (fileInput.files && fileInput.files[0]) {
+    const hasNewImage = Boolean(fileInput.files && fileInput.files[0]);
+    if (hasNewImage) {
       fd.append("image", fileInput.files[0]);
       const autoCrop = document.getElementById("af-auto-crop")?.checked !== false;
       fd.append("auto_crop", autoCrop ? "true" : "false");
@@ -2673,6 +2689,17 @@
       errEl.classList.remove("hidden");
       return;
     }
+
+    const progressLabel = hasNewImage
+      ? "Subiendo y procesando imagen en máxima calidad…"
+      : "Guardando cambios…";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = hasNewImage ? "Subiendo imagen…" : "Guardando…";
+    }
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (statusText) statusText.textContent = progressLabel;
+    if (statusBox) statusBox.classList.remove("hidden");
 
     try {
       if (id) {
@@ -2689,6 +2716,13 @@
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
+    } finally {
+      if (statusBox) statusBox.classList.add("hidden");
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Guardar obra";
+      }
+      if (cancelBtn) cancelBtn.disabled = false;
     }
   }
 

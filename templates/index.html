@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=23">
+  <link rel="stylesheet" href="/static/css/styles.css?v=24">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}" data-meta-pixel="{{ meta_pixel_id or '' }}" data-tiktok-pixel="{{ tiktok_pixel_id or '' }}">
   <!-- Toast Container -->
@@ -1277,9 +1277,13 @@
           <span>Marcar como obra destacada</span>
         </label>
         <div id="af-error" class="form-error hidden"></div>
+        <div id="af-upload-status" class="upload-progress-note hidden" role="status" aria-live="polite">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span id="af-upload-status-text">Subiendo y procesando imagen en máxima calidad…</span>
+        </div>
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" data-close-modal="artwork-form-modal">Cancelar</button>
-          <button type="submit" class="btn btn-gold">Guardar obra</button>
+          <button type="button" id="af-cancel-btn" class="btn btn-ghost" data-close-modal="artwork-form-modal">Cancelar</button>
+          <button type="submit" id="af-submit-btn" class="btn btn-gold">Guardar obra</button>
         </div>
       </form>
     </div>
@@ -1401,6 +1405,6 @@
   </div>
 
   <script src="/static/js/pixels.js?v=1"></script>
-  <script src="/static/js/app.js?v=27"></script>
+  <script src="/static/js/app.js?v=28"></script>
 </body>
 </html>
