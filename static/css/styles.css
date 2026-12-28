@@ -1371,9 +1371,11 @@ select optgroup {
 }
 
 .plaque-price {
-  font-family: var(--font-serif);
-  font-size: 28px;
+  font-family: var(--font-sans);
+  font-size: 25px;
   font-weight: 600;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--gold);
 }
 
@@ -1655,9 +1657,11 @@ select optgroup {
 }
 
 .art-card-price {
-  font-family: var(--font-serif);
-  font-size: 22px;
+  font-family: var(--font-sans);
+  font-size: 18px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--gold-bright);
 }
 
@@ -1729,9 +1733,11 @@ select optgroup {
 }
 
 .kpi-value {
-  font-family: var(--font-serif);
-  font-size: 34px;
+  font-family: var(--font-sans);
+  font-size: 28px;
   font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--gold-bright);
   margin: 6px 0 2px;
 }
@@ -2572,9 +2578,11 @@ select optgroup {
 }
 
 .detail-price {
-  font-family: var(--font-serif);
-  font-size: 34px;
+  font-family: var(--font-sans);
+  font-size: 28px;
   font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--gold-bright);
 }
 
@@ -2715,6 +2723,8 @@ select optgroup {
 }
 
 .cart-item-price {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--gold-bright);
   font-weight: 600;
   margin-top: 5px;
@@ -3058,9 +3068,10 @@ select optgroup {
 }
 
 .rate-price {
-  font-family: var(--font-serif);
-  font-size: 19px;
+  font-family: var(--font-sans);
+  font-size: 16px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--gold-bright);
   white-space: nowrap;
 }
@@ -3543,7 +3554,7 @@ select optgroup {
     margin-bottom: 12px;
   }
   .plaque-price {
-    font-size: 24px;
+    font-size: 21px;
   }
   .plaque-actions {
     grid-template-columns: 1fr 1fr;
