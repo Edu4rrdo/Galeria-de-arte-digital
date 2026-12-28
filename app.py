@@ -4,6 +4,7 @@ import csv
 import hashlib
 import hmac
 import io
+import json
 import logging
 import math
 import os
@@ -53,6 +54,7 @@ from artwork_crop import auto_crop_artwork, detect_artwork_quad, parse_crop_corn
 from mailer import (
     MailerError,
     is_email_configured,
+    send_damage_claim_email,
     send_email_change_code,
     send_order_notification_email,
     send_password_reset_email,
@@ -99,12 +101,18 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 IMG_DIR = os.path.join(BASE_DIR, "img")
 UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
+CLAIMS_DIR = os.path.join(UPLOADS_DIR, "claims")
 THUMBS_DIR = os.path.join(BASE_DIR, "static", "thumbs")
 
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 VALID_ROLES = {"admin", "owner", "cliente"}
 VALID_ARTWORK_STATUSES = {"disponible", "reservada", "vendida", "exhibicion"}
 VALID_ORDER_STATUSES = {"pendiente", "confirmado", "enviado", "entregado", "cancelado"}
+VALID_CLAIM_STATUSES = {"en_revision", "en_tramite_seguro", "resuelto", "rechazado"}
+CLAIM_WINDOW_HOURS = 48
+CLAIM_MAX_PHOTOS = 4
+CLAIM_MAX_SIDE_PX = 1400
+CLAIM_JPEG_QUALITY = 78
 MP_PAYMENT_METHOD = "Mercado Pago (Tarjeta / SPEI / MSI / OXXO)"
 VALID_PAYMENT_METHODS = {
     MP_PAYMENT_METHOD,
@@ -112,6 +120,7 @@ VALID_PAYMENT_METHODS = {
 }
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
+os.makedirs(CLAIMS_DIR, exist_ok=True)
 os.makedirs(THUMBS_DIR, exist_ok=True)
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
@@ -736,6 +745,78 @@ def _get_cached_or_live_quotes(origin: dict, dest_zip: str, artworks: list[dict]
     return dest_info, quotes
 
 
+def _save_compressed_claim_photo(file_storage) -> str:
+    """Valida, redimensiona (máx 1400px) y comprime fotos de evidencia de siniestro a JPEG ligero."""
+    raw_name = file_storage.filename or ""
+    ext = os.path.splitext(raw_name)[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        raise ValueError("Solo se permiten fotos JPG, PNG o WebP.")
+
+    declared_mime = (file_storage.mimetype or "").strip().lower()
+    if declared_mime and declared_mime not in ALLOWED_MIME_PREFIXES:
+        raise ValueError("El tipo MIME de la foto no es válido.")
+
+    new_name = f"claim_{uuid.uuid4().hex}.jpg"
+    target_path = os.path.join(CLAIMS_DIR, new_name)
+    try:
+        _verify_image_magic_bytes(file_storage.stream, ext)
+        file_storage.stream.seek(0)
+        with Image.open(file_storage.stream) as probe:
+            if (probe.format or "").upper() not in ALLOWED_IMAGE_FORMATS:
+                raise ValueError("Formato real de imagen no permitido.")
+            probe.verify()
+
+        file_storage.stream.seek(0)
+        with Image.open(file_storage.stream) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode in ("RGBA", "LA", "P"):
+                bg = Image.new("RGB", im.size, (20, 18, 16))
+                alpha = im.convert("RGBA")
+                bg.paste(alpha, mask=alpha.split()[-1])
+                im = bg
+            elif im.mode != "RGB":
+                im = im.convert("RGB")
+            im.thumbnail((CLAIM_MAX_SIDE_PX, CLAIM_MAX_SIDE_PX), Image.Resampling.LANCZOS)
+            im.save(
+                target_path,
+                format="JPEG",
+                quality=CLAIM_JPEG_QUALITY,
+                optimize=True,
+                progressive=True,
+            )
+    except ValueError:
+        if os.path.exists(target_path):
+            os.remove(target_path)
+        raise
+    except Exception as exc:
+        if os.path.exists(target_path):
+            os.remove(target_path)
+        raise ValueError("Una de las fotos subidas no es una imagen válida.") from exc
+    return new_name
+
+
+def _notify_owner_damage_claim_bg(
+    recipients: list[str], order: dict, claim: dict, gallery_name: str, base_url: str
+) -> None:
+    if not recipients or not is_email_configured():
+        return
+
+    def _runner():
+        for recipient in recipients:
+            try:
+                send_damage_claim_email(
+                    to_email=recipient,
+                    order=order,
+                    claim=claim,
+                    gallery_name=gallery_name,
+                    base_url=base_url,
+                )
+            except MailerError as exc:
+                print(f"[AVISO CORREO SINIESTRO] {order.get('order_code')} -> {recipient}: {exc}")
+
+    threading.Thread(target=_runner, daemon=True).start()
+
+
 def _serialize_order(conn, row) -> dict:
     items = conn.execute(
         """
@@ -747,6 +828,49 @@ def _serialize_order(conn, row) -> dict:
         (row["id"],),
     ).fetchall()
     keys = row.keys()
+    delivered_at = row["delivered_at"] if "delivered_at" in keys else ""
+    claim_row = conn.execute(
+        "SELECT * FROM damage_claims WHERE order_id = ?",
+        (row["id"],),
+    ).fetchone()
+    claim_data = None
+    if claim_row is not None:
+        try:
+            photo_names = json.loads(claim_row["photos_json"] or "[]")
+            if not isinstance(photo_names, list):
+                photo_names = []
+        except ValueError:
+            photo_names = []
+        claim_data = {
+            "id": int(claim_row["id"]),
+            "status": claim_row["status"],
+            "description": claim_row["description"],
+            "admin_notes": claim_row["admin_notes"] or "",
+            "created_at": claim_row["created_at"],
+            "updated_at": claim_row["updated_at"],
+            "photos": [
+                {
+                    "filename": fn,
+                    "url": f"/api/orders/{row['id']}/claim/photo/{quote(fn, safe='')}",
+                }
+                for fn in photo_names
+            ],
+        }
+
+    claim_window_expired = False
+    if row["status"] == "entregado" and delivered_at:
+        try:
+            deliv_dt = _parse_utc(delivered_at)
+            if (datetime.now(timezone.utc) - deliv_dt).total_seconds() > CLAIM_WINDOW_HOURS * 3600:
+                claim_window_expired = True
+        except ValueError:
+            pass
+    can_report_damage = (
+        claim_data is None
+        and row["status"] in ("enviado", "entregado")
+        and not claim_window_expired
+    )
+
     return {
         "id": row["id"],
         "order_code": row["order_code"],
@@ -767,6 +891,10 @@ def _serialize_order(conn, row) -> dict:
         "mp_payment_id": row["mp_payment_id"],
         "mp_checkout_url": row["mp_checkout_url"],
         "paid_at": row["paid_at"],
+        "delivered_at": delivered_at,
+        "claim": claim_data,
+        "can_report_damage": can_report_damage,
+        "claim_window_expired": claim_window_expired,
         "dest_postal_code": row["dest_postal_code"] if "dest_postal_code" in keys else "",
         "dest_city": row["dest_city"] if "dest_city" in keys else "",
         "dest_state": row["dest_state"] if "dest_state" in keys else "",
@@ -4634,7 +4762,18 @@ def update_order_status(order_id: int):
             return jsonify({"error": "Pedido no encontrado."}), 404
 
         now = utc_now()
-        conn.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
+        if new_status == "entregado":
+            keys = order.keys()
+            existing_deliv = order["delivered_at"] if "delivered_at" in keys else ""
+            if not existing_deliv:
+                conn.execute(
+                    "UPDATE orders SET status = ?, delivered_at = ? WHERE id = ?",
+                    (new_status, now, order_id),
+                )
+            else:
+                conn.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
+        else:
+            conn.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
 
         items = conn.execute(
             "SELECT artwork_id FROM order_items WHERE order_id = ? AND artwork_id IS NOT NULL",
@@ -4685,6 +4824,186 @@ def update_order_status(order_id: int):
         if label_cancel_warning:
             payload["label_cancel_warning"] = label_cancel_warning
         return jsonify(payload)
+    finally:
+        conn.close()
+
+
+@app.route("/api/orders/<int:order_id>/claim", methods=["POST"])
+@require_auth
+def create_damage_claim(order_id: int):
+    limited = _enforce_rate_limit("damage_claim", limit=6, window_seconds=900)
+    if limited:
+        return limited
+
+    description = str(request.form.get("description") or "").strip()
+    if len(description) < 15 or len(description) > 1500:
+        return jsonify(
+            {"error": "Describe el daño con al menos 15 caracteres (máx. 1500)."}
+        ), 400
+
+    photos = [f for f in request.files.getlist("photos") if f and f.filename]
+    if not photos:
+        return jsonify({"error": "Adjunta al menos 1 foto de evidencia del daño."}), 400
+    if len(photos) > CLAIM_MAX_PHOTOS:
+        return jsonify({"error": f"Puedes subir máximo {CLAIM_MAX_PHOTOS} fotos."}), 400
+
+    conn = get_conn()
+    saved_files: list[str] = []
+    try:
+        user = _current_user(conn)
+        order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        if order is None:
+            return jsonify({"error": "Pedido no encontrado."}), 404
+        if int(order["user_id"]) != int(user["id"]):
+            return jsonify({"error": "No tienes permiso para reportar este pedido."}), 403
+        if order["status"] not in ("enviado", "entregado"):
+            return jsonify(
+                {"error": "Solo puedes reportar daños en pedidos enviados o entregados."}
+            ), 400
+
+        existing = conn.execute(
+            "SELECT id FROM damage_claims WHERE order_id = ?", (order_id,)
+        ).fetchone()
+        if existing is not None:
+            return jsonify({"error": "Ya existe un reporte registrado para este pedido."}), 409
+
+        keys = order.keys()
+        delivered_at = order["delivered_at"] if "delivered_at" in keys else ""
+        if order["status"] == "entregado" and delivered_at:
+            try:
+                deliv_dt = _parse_utc(delivered_at)
+                if (datetime.now(timezone.utc) - deliv_dt).total_seconds() > CLAIM_WINDOW_HOURS * 3600:
+                    return jsonify(
+                        {
+                            "error": f"El plazo de {CLAIM_WINDOW_HOURS} horas para reportar daños tras la entrega ha finalizado."
+                        }
+                    ), 400
+            except ValueError:
+                pass
+
+        try:
+            for photo in photos:
+                saved_files.append(_save_compressed_claim_photo(photo))
+        except ValueError as exc:
+            for fn in saved_files:
+                p = os.path.join(CLAIMS_DIR, fn)
+                if os.path.isfile(p):
+                    os.remove(p)
+            return jsonify({"error": str(exc)}), 400
+
+        now = utc_now()
+        conn.execute(
+            """
+            INSERT INTO damage_claims (
+                order_id, user_id, description, photos_json, status, admin_notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, 'en_revision', '', ?, ?)
+            """,
+            (order_id, user["id"], description, json.dumps(saved_files), now, now),
+        )
+        gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
+        conn.commit()
+
+        order_dict = dict(order)
+        serialized = _serialize_order(conn, order)
+        recipients = _get_owner_notification_emails(conn)
+        _log_security_event("damage_claim_created", order_id=order_id, user_id=user["id"], photos=len(saved_files))
+        _notify_owner_damage_claim_bg(
+            recipients=recipients,
+            order=order_dict,
+            claim={"description": description, "photo_count": len(saved_files)},
+            gallery_name=gallery_name,
+            base_url=_resolve_app_base_url(),
+        )
+        return jsonify({"ok": True, "order": serialized}), 201
+    except Exception:
+        for fn in saved_files:
+            p = os.path.join(CLAIMS_DIR, fn)
+            if os.path.isfile(p):
+                os.remove(p)
+        raise
+    finally:
+        conn.close()
+
+
+@app.route("/api/orders/<int:order_id>/claim/photo/<filename>")
+@require_auth
+def get_damage_claim_photo(order_id: int, filename: str):
+    if not filename or "\x00" in filename or "/" in filename or "\\" in filename:
+        return jsonify({"error": "Archivo inválido."}), 400
+
+    conn = get_conn()
+    try:
+        user = _current_user(conn)
+        order = conn.execute("SELECT id, user_id FROM orders WHERE id = ?", (order_id,)).fetchone()
+        if order is None:
+            return jsonify({"error": "Pedido no encontrado."}), 404
+        is_manager = user["role"] in ("admin", "owner")
+        if not is_manager and int(order["user_id"]) != int(user["id"]):
+            return jsonify({"error": "No tienes permiso para ver esta evidencia."}), 403
+
+        claim = conn.execute(
+            "SELECT photos_json FROM damage_claims WHERE order_id = ?", (order_id,)
+        ).fetchone()
+        if claim is None:
+            return jsonify({"error": "Reporte no encontrado."}), 404
+        try:
+            allowed_files = json.loads(claim["photos_json"] or "[]")
+        except ValueError:
+            allowed_files = []
+        if filename not in allowed_files:
+            return jsonify({"error": "Foto no encontrada en este reporte."}), 404
+    finally:
+        conn.close()
+
+    base_real = os.path.realpath(CLAIMS_DIR)
+    candidate = os.path.realpath(os.path.join(base_real, filename))
+    if not candidate.startswith(base_real + os.sep) or not os.path.isfile(candidate):
+        return jsonify({"error": "Archivo no encontrado."}), 404
+
+    download = _parse_bool(request.args.get("download", "0"))
+    resp = send_file(
+        candidate,
+        mimetype="image/jpeg",
+        as_attachment=download,
+        download_name=f"evidencia-pedido-{order_id}-{filename}" if download else None,
+    )
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
+@app.route("/api/manage/orders/<int:order_id>/claim", methods=["PATCH"])
+@require_roles("admin", "owner")
+def manage_update_damage_claim(order_id: int):
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"status", "admin_notes"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
+    status = str(data.get("status") or "").strip()
+    if status not in VALID_CLAIM_STATUSES:
+        return jsonify({"error": "Estado de reporte inválido."}), 400
+    admin_notes = str(data.get("admin_notes") or "").strip()[:1000]
+
+    conn = get_conn()
+    try:
+        claim = conn.execute(
+            "SELECT id FROM damage_claims WHERE order_id = ?", (order_id,)
+        ).fetchone()
+        if claim is None:
+            return jsonify({"error": "Este pedido no tiene un reporte de daño."}), 404
+        conn.execute(
+            "UPDATE damage_claims SET status = ?, admin_notes = ?, updated_at = ? WHERE order_id = ?",
+            (status, admin_notes, utc_now(), order_id),
+        )
+        conn.commit()
+        updated_order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        _log_security_event(
+            "damage_claim_updated",
+            order_id=order_id,
+            status=status,
+            admin_id=session.get("user_id"),
+        )
+        return jsonify({"ok": True, "order": _serialize_order(conn, updated_order)})
     finally:
         conn.close()
 

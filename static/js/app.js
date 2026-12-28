@@ -2030,7 +2030,140 @@
             ? `<div class="label-error-banner">⚠ Envia.com: ${esc(order.label_error)}</div>`
             : ""
         }
+        ${renderOrderClaimSection(order, allowManage)}
       </div>`;
+  }
+
+  function claimStatusLabel(st) {
+    return {
+      en_revision: "En revisión",
+      en_tramite_seguro: "En trámite con seguro",
+      resuelto: "Resuelto",
+      rechazado: "Rechazado",
+    }[st] || st || "En revisión";
+  }
+
+  function renderOrderClaimSection(order, allowManage) {
+    if (order.claim) {
+      const c = order.claim;
+      const photosHtml = (c.photos || [])
+        .map(
+          (p, i) => `
+          <div class="claim-photo-card">
+            <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Abrir evidencia ${i + 1}">
+              <img src="${esc(p.url)}" alt="Evidencia ${i + 1}" loading="lazy">
+            </a>
+            ${
+              allowManage
+                ? `<a class="btn btn-outline btn-xs" href="${esc(p.url)}?download=1">Descargar</a>`
+                : ""
+            }
+          </div>`
+        )
+        .join("");
+
+      const manageHtml = allowManage
+        ? `<div class="claim-manage-controls">
+            <select class="toolbar-input" style="width:auto;padding:6px 10px" data-claim-status="${order.id}">
+              ${["en_revision", "en_tramite_seguro", "resuelto", "rechazado"]
+                .map((s) => `<option value="${s}" ${s === c.status ? "selected" : ""}>${claimStatusLabel(s)}</option>`)
+                .join("")}
+            </select>
+            <input type="text" class="toolbar-input" data-claim-notes="${order.id}" maxlength="1000" value="${esc(c.admin_notes || "")}" placeholder="Respuesta o seguimiento para el cliente…">
+            <button type="button" class="btn btn-gold btn-sm" data-save-claim="${order.id}">Guardar reporte</button>
+          </div>`
+        : c.admin_notes
+          ? `<div class="claim-admin-note"><strong>Respuesta de la galería:</strong> ${esc(c.admin_notes)}</div>`
+          : "";
+
+      return `
+        <div class="claim-box">
+          <div class="claim-box-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong>Reporte de daño en envío</strong>
+              <span class="claim-status-badge ${esc(c.status)}">${esc(claimStatusLabel(c.status))}</span>
+            </div>
+            <span class="muted" style="font-size:11.5px">${esc(c.created_at || "")}</span>
+          </div>
+          <p class="claim-desc">${esc(c.description)}</p>
+          <div class="claim-photos-grid">${photosHtml}</div>
+          ${manageHtml}
+        </div>`;
+    }
+
+    if (!allowManage && order.can_report_damage) {
+      return `
+        <div class="claim-action-row">
+          <span class="muted" style="font-size:12px">¿Tu cuadro llegó dañado? Tienes 48h desde la entrega para reportarlo con el seguro.</span>
+          <button type="button" class="btn btn-outline btn-sm" data-open-claim="${order.id}" data-claim-code="${esc(order.order_code)}">Reportar daño en envío</button>
+        </div>`;
+    }
+
+    if (!allowManage && order.claim_window_expired && order.status === "entregado") {
+      return `<div class="claim-action-row"><span class="muted" style="font-size:11.5px">Plazo de 48h para reporte de daño finalizado.</span></div>`;
+    }
+
+    return "";
+  }
+
+  function compressClaimPhotoClient(file) {
+    return new Promise((resolve) => {
+      if (!file || !file.type || !file.type.startsWith("image/")) {
+        resolve(file);
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const maxSide = 1400;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxSide || h > maxSide) {
+          const ratio = maxSide / Math.max(w, h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#141210";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const cleanName = (file.name || "evidencia").replace(/\.[^.]+$/, "") + ".jpg";
+            resolve(new File([blob], cleanName, { type: "image/jpeg" }));
+          },
+          "image/jpeg",
+          0.78
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      };
+      img.src = url;
+    });
+  }
+
+  function openDamageClaimModal(orderId, orderCode) {
+    document.getElementById("damage-claim-form").reset();
+    document.getElementById("dc-order-id").value = String(orderId);
+    document.getElementById("dc-order-code").textContent = orderCode || `#${orderId}`;
+    document.getElementById("dc-error").classList.add("hidden");
+    document.getElementById("dc-upload-status").classList.add("hidden");
+    const prev = document.getElementById("dc-previews");
+    prev.innerHTML = "";
+    prev.classList.add("hidden");
+    document.getElementById("dc-submit-btn").disabled = false;
+    document.getElementById("dc-cancel-btn").disabled = false;
+    openModal("damage-claim-modal");
   }
 
   // ---- Management Panel ----
@@ -3898,6 +4031,98 @@
     document.getElementById("open-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
     document.getElementById("footer-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
     document.getElementById("co-open-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
+    document.getElementById("dc-photos")?.addEventListener("change", (e) => {
+      const prev = document.getElementById("dc-previews");
+      const files = Array.from(e.target.files || []).slice(0, 4);
+      if ((e.target.files || []).length > 4) {
+        toast("Máximo 4 fotos de evidencia. Se usarán las primeras 4.", "info");
+      }
+      prev.innerHTML = "";
+      if (!files.length) {
+        prev.classList.add("hidden");
+        return;
+      }
+      files.forEach((f) => {
+        const img = document.createElement("img");
+        img.src = URL.createObjectURL(f);
+        img.alt = f.name || "Evidencia";
+        img.onload = () => URL.revokeObjectURL(img.src);
+        prev.appendChild(img);
+      });
+      prev.classList.remove("hidden");
+    });
+    document.getElementById("damage-claim-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("dc-error");
+      const statusBox = document.getElementById("dc-upload-status");
+      const submitBtn = document.getElementById("dc-submit-btn");
+      const cancelBtn = document.getElementById("dc-cancel-btn");
+      errEl.classList.add("hidden");
+
+      const orderId = document.getElementById("dc-order-id").value;
+      const desc = document.getElementById("dc-description").value.trim();
+      const rawFiles = Array.from(document.getElementById("dc-photos").files || []).slice(0, 4);
+      if (desc.length < 15) {
+        errEl.textContent = "Describe el daño con al menos 15 caracteres.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      if (!rawFiles.length) {
+        errEl.textContent = "Adjunta al menos 1 foto de evidencia.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      cancelBtn.disabled = true;
+      statusBox.classList.remove("hidden");
+      try {
+        const compressed = await Promise.all(rawFiles.map((f) => compressClaimPhotoClient(f)));
+        const fd = new FormData();
+        fd.append("description", desc);
+        compressed.forEach((cf) => fd.append("photos", cf, cf.name));
+        await api(`/api/orders/${orderId}/claim`, { method: "POST", body: fd });
+        closeModal("damage-claim-modal");
+        toast("Reporte enviado. Lo revisaremos para gestionar el seguro.", "success");
+        await loadMyOrders();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        statusBox.classList.add("hidden");
+        submitBtn.disabled = false;
+        cancelBtn.disabled = false;
+      }
+    });
+    document.addEventListener("click", async (e) => {
+      const openClaimBtn = e.target.closest("[data-open-claim]");
+      if (openClaimBtn) {
+        openDamageClaimModal(openClaimBtn.dataset.openClaim, openClaimBtn.dataset.claimCode);
+        return;
+      }
+      const saveClaimBtn = e.target.closest("[data-save-claim]");
+      if (saveClaimBtn) {
+        const oid = saveClaimBtn.dataset.saveClaim;
+        const stEl = document.querySelector(`[data-claim-status="${oid}"]`);
+        const noteEl = document.querySelector(`[data-claim-notes="${oid}"]`);
+        saveClaimBtn.disabled = true;
+        try {
+          await api(`/api/manage/orders/${oid}/claim`, {
+            method: "PATCH",
+            json: {
+              status: stEl ? stEl.value : "en_revision",
+              admin_notes: noteEl ? noteEl.value.trim() : "",
+            },
+          });
+          toast("Reporte actualizado.", "success");
+          await loadManageOrders();
+        } catch (err) {
+          toast(err.message, "error");
+        } finally {
+          saveClaimBtn.disabled = false;
+        }
+      }
+    });
     document.getElementById("manage-promos-search")?.addEventListener("input", renderManagePromos);
     document.getElementById("promos-notify-send-btn")?.addEventListener("click", async () => {
       const artId = Number(document.getElementById("promos-notify-artwork")?.value || 0);

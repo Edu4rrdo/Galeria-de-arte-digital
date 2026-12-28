@@ -429,6 +429,7 @@ def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
         ("track_url", "TEXT NOT NULL DEFAULT ''"),
         ("label_status", "TEXT NOT NULL DEFAULT ''"),
         ("label_error", "TEXT NOT NULL DEFAULT ''"),
+        ("delivered_at", "TEXT NOT NULL DEFAULT ''"),
     ]
     for col, definition in migrations:
         if col not in existing:
@@ -575,6 +576,7 @@ def init_db() -> None:
                 track_url TEXT NOT NULL DEFAULT '',
                 label_status TEXT NOT NULL DEFAULT '',
                 label_error TEXT NOT NULL DEFAULT '',
+                delivered_at TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id)
             );
@@ -648,6 +650,23 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_vip_subscribers_active
                 ON vip_subscribers (is_active, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS damage_claims (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                description TEXT NOT NULL,
+                photos_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'en_revision'
+                    CHECK (status IN ('en_revision', 'en_tramite_seguro', 'resuelto', 'rechazado')),
+                admin_notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_damage_claims_status
+                ON damage_claims (status, created_at DESC);
             """
         )
 

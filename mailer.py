@@ -623,3 +623,72 @@ def send_vip_early_access_email(
 
 
 send_promo_artwork_email = send_vip_early_access_email
+
+
+def send_damage_claim_email(
+    to_email: str,
+    order: dict,
+    claim: dict,
+    gallery_name: str = "Galería Galán",
+    base_url: str = "",
+) -> None:
+    order_code = str(order.get("order_code") or "")
+    customer_name = str(order.get("customer_name") or "Cliente")
+    customer_email = str(order.get("customer_email") or "")
+    customer_phone = str(order.get("customer_phone") or "")
+    tracking = str(order.get("tracking_number") or "Sin guía")
+    carrier = str(order.get("shipping_service_name") or order.get("shipping_carrier") or "Paquetería")
+    description = str(claim.get("description") or "")
+    photo_count = int(claim.get("photo_count") or len(claim.get("photos") or []))
+    clean_base = (base_url or "").rstrip("/")
+    panel_url = f"{clean_base}/" if clean_base else ""
+
+    safe_gallery = html.escape(gallery_name)
+    safe_code = html.escape(order_code)
+    safe_name = html.escape(customer_name)
+    safe_email = html.escape(customer_email)
+    safe_phone = html.escape(customer_phone)
+    safe_tracking = html.escape(tracking)
+    safe_carrier = html.escape(carrier)
+    safe_desc = html.escape(description).replace("\n", "<br>")
+
+    btn_html = (
+        f'<p style="margin:22px 0 0"><a href="{html.escape(panel_url)}" '
+        f'style="display:inline-block;padding:12px 22px;background:#c9a66b;color:#141210;'
+        f'text-decoration:none;border-radius:999px;font-weight:600;font-size:14px">'
+        f'Abrir Panel de Gestión → Pedidos</a></p>'
+        if panel_url
+        else ""
+    )
+
+    subject = f"Reporte de daño en envío — Pedido {order_code} — {gallery_name}"
+    text_body = (
+        f"Nuevo reporte de daño en envío en {gallery_name}\n\n"
+        f"Pedido: {order_code}\n"
+        f"Cliente: {customer_name} ({customer_email} · {customer_phone})\n"
+        f"Paquetería: {carrier}\n"
+        f"Guía: {tracking}\n"
+        f"Fotos adjuntas (comprimidas): {photo_count}\n\n"
+        f"Descripción del cliente:\n{description}\n\n"
+        f"Revisa y descarga la evidencia desde Panel de Gestión → Pedidos para levantar el siniestro en Envia.com.\n"
+        + (f"\nIr al panel: {panel_url}\n" if panel_url else "")
+    )
+    html_body = f"""<!doctype html>
+<html lang="es"><body style="margin:0;padding:24px;background:#0d0c0a;font-family:Arial,sans-serif;color:#f5f0e6">
+  <div style="max-width:560px;margin:0 auto;padding:28px 26px;background:#171512;border:1px solid #6b4338;border-radius:14px">
+    <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#f2a68d">Reporte de Siniestro · {safe_gallery}</p>
+    <h1 style="margin:0 0 12px;font-size:22px;font-weight:600;color:#fff7e8">Pedido {safe_code}</h1>
+    <p style="margin:0 0 14px;font-size:13.5px;line-height:1.55;color:#d6cec0">
+      <strong>{safe_name}</strong> ({safe_email} · {safe_phone}) reportó un daño en el envío.<br>
+      Paquetería: <strong>{safe_carrier}</strong> · Guía: <strong>{safe_tracking}</strong> · Fotos: <strong>{photo_count}</strong>
+    </p>
+    <div style="padding:14px 16px;background:#0d0c0b;border:1px solid rgba(244,239,230,0.12);border-radius:10px;font-size:13.5px;line-height:1.55;color:#f4efe6">
+      {safe_desc}
+    </div>
+    <p style="margin:14px 0 0;font-size:12.5px;color:#b8afa0">
+      Entra a <strong>Panel de Gestión → Pedidos</strong> para ver y descargar las fotos de evidencia y levantar el reclamo en tu cuenta de <strong>Envia.com</strong>.
+    </p>
+    {btn_html}
+  </div>
+</body></html>"""
+    _send_email(to_email, subject, text_body, html_body, gallery_name)
