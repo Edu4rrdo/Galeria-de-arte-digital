@@ -108,7 +108,6 @@ MP_PAYMENT_METHOD = "Mercado Pago (Tarjeta / SPEI / MSI / OXXO)"
 VALID_PAYMENT_METHODS = {
     MP_PAYMENT_METHOD,
     "Mercado Pago (Tarjeta / MSI / OXXO)",
-    "Acordar por WhatsApp",
 }
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
@@ -3214,17 +3213,15 @@ def create_order():
         if len(shipping_address) < 8:
             return jsonify({"error": "Indica una dirección de envío completa."}), 400
 
-    if payment_method not in VALID_PAYMENT_METHODS:
-        payment_method = MP_PAYMENT_METHOD if is_mp_configured() else "Acordar por WhatsApp"
-    elif payment_method == "Mercado Pago (Tarjeta / MSI / OXXO)":
-        payment_method = MP_PAYMENT_METHOD
+    if payment_method and payment_method not in VALID_PAYMENT_METHODS:
+        return jsonify({"error": "El único método de pago disponible es Mercado Pago."}), 400
+    payment_method = MP_PAYMENT_METHOD
 
-    use_mp = payment_method == MP_PAYMENT_METHOD
-    if use_mp and not is_mp_configured():
+    use_mp = True
+    if not is_mp_configured():
         return jsonify(
             {
-                "error": "Mercado Pago aún no está configurado en el servidor (falta MP_ACCESS_TOKEN en .env). "
-                         "Puedes elegir Acordar por WhatsApp."
+                "error": "Mercado Pago no está configurado en el servidor."
             }
         ), 503
 

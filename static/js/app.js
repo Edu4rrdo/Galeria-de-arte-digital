@@ -261,25 +261,22 @@
     const submitBtn = document.getElementById("checkout-submit-btn");
     if (!sel || !note || !submitBtn) return;
 
-    if (sel.value === MP_METHOD) {
-      note.classList.remove("hidden");
-      if (state.config.mercadopago_enabled) {
-        note.classList.remove("warn");
-        const modeTag = state.config.mercadopago_sandbox
-          ? ` <span class="mp-sandbox-tag">Modo Pruebas</span>`
-          : "";
-        note.innerHTML =
-          `Pago seguro en Mercado Pago (tarjeta, MSI, SPEI u OXXO).${modeTag} Tu galería nunca almacena datos de tarjeta.`;
-        submitBtn.textContent = "Pagar con Mercado Pago";
-      } else {
-        note.classList.add("warn");
-        note.textContent =
-          "Mercado Pago aún no está activado (falta configurar MP_ACCESS_TOKEN en .env). Elige Acordar por WhatsApp mientras tanto.";
-        submitBtn.textContent = "Confirmar pedido";
-      }
+    note.classList.remove("hidden");
+    if (state.config.mercadopago_enabled) {
+      note.classList.remove("warn");
+      const modeTag = state.config.mercadopago_sandbox
+        ? ` <span class="mp-sandbox-tag">Modo Pruebas</span>`
+        : "";
+      note.innerHTML =
+        `Pago seguro en Mercado Pago (tarjeta, MSI, SPEI u OXXO).${modeTag} Tu galería nunca almacena datos de tarjeta.`;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Pagar con Mercado Pago";
     } else {
-      note.classList.add("hidden");
-      submitBtn.textContent = "Confirmar pedido y reservar";
+      note.classList.add("warn");
+      note.textContent =
+        "Mercado Pago aún no está activado en el servidor. Intenta nuevamente más tarde.";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Pago no disponible";
     }
   }
 
@@ -1802,7 +1799,7 @@
       state.selectedRate = state.shippingRates[0] || null;
       state.lastQuotedKey = key;
       if (!state.shippingRates.length) {
-        msgEl.textContent = "No encontramos tarifa automática para ese CP/tamaño. Prueba otra dirección o acuerda el envío por WhatsApp.";
+        msgEl.textContent = "No encontramos tarifa automática para ese CP/tamaño. Verifica tu código postal o prueba otra dirección.";
       }
       renderShippingRates();
       renderCart();
