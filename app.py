@@ -5170,8 +5170,12 @@ def manage_sync_order_tracking(order_id: int):
         conn.close()
 
 
-@app.route("/api/webhooks/envia", methods=["POST"])
+@app.route("/api/webhooks/envia", methods=["POST", "GET", "HEAD"])
 def envia_webhook():
+    if request.method in ("GET", "HEAD"):
+        _log_security_event("envia_webhook_ping", method=request.method)
+        return jsonify({"ok": True, "service": "envia_webhook"}), 200
+
     limited = _enforce_rate_limit("envia_webhook", limit=30, window_seconds=60)
     if limited:
         return limited
@@ -5189,6 +5193,7 @@ def envia_webhook():
 
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
+        _log_security_event("envia_webhook_received", method="POST", has_tracking=False)
         return jsonify({"ok": True, "ignored": "invalid_payload"})
 
     shipment = payload.get("shipment") if isinstance(payload.get("shipment"), dict) else {}
@@ -5202,6 +5207,7 @@ def envia_webhook():
         or data_obj.get("tracking_number")
         or ""
     ).strip()
+    _log_security_event("envia_webhook_received", method="POST", has_tracking=bool(tn))
     if not tn:
         return jsonify({"ok": True, "ignored": "missing_tracking_number"})
 
