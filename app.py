@@ -1012,8 +1012,8 @@ def terms_page():
 <p>Cada obra publicada es una pieza física única (1/1), salvo que se indique lo contrario. Las obras marcadas como «Solo exhibición» no están a la venta. Los colores reales pueden presentar ligeras variaciones respecto a la pantalla.</p>
 <h2>3. Precios, pagos y reservas</h2>
 <p>Los precios se expresan en pesos mexicanos (MXN) e incluyen el certificado correspondiente. Los pagos en línea se procesan de forma segura a través de Mercado Pago (tarjeta, SPEI, MSI u OXXO). Al confirmar un pedido, la obra queda reservada temporalmente.</p>
-<h2>4. Envíos asegurados y devoluciones</h2>
-<p>Los envíos nacionales se cotizan por código postal y se realizan con paqueterías mediante Envia.com en empaque reforzado. Dado el carácter único de las obras originales, cualquier cancelación posterior a la emisión de guía deberá solicitarse antes de su entrega a la paquetería.</p>
+<h2>4. Envíos asegurados, cancelaciones y devoluciones</h2>
+<p>Los envíos nacionales se cotizan por código postal y se realizan con paqueterías mediante Envia.com en empaque reforzado. Dado el carácter único de las obras originales (1/1), <strong>todas las ventas son finales y no se aceptan cambios ni devoluciones por arrepentimiento o cambio de opinión una vez entregada la obra</strong>. Cualquier cancelación solo es posible antes de su entrega a la paquetería (una vez entregado el paquete, el costo de envío no es reembolsable). En caso de daño comprobable durante el traslado, deberás reportarlo dentro de las <strong>48 horas</strong> posteriores a la entrega con fotos o video del empaque y la obra para hacer válido el seguro de envío.</p>
 <h2>5. Certificados y propiedad intelectual</h2>
 <p>Las obras de {safe_a} se entregan con Certificado de Autenticidad; las obras de otros autores se entregan con Certificado de Procedencia y registro en catálogo. Todos los derechos de autor y reproducción permanecen reservados a favor de su respectivo titular.</p>
 <h2>6. Aviso de Privacidad y comunicaciones</h2>
@@ -3163,11 +3163,18 @@ def create_order():
             "shipping_service",
             "shipping_insured",
             "payment_method",
+            "accept_no_returns",
             "notes",
         },
     )
     if field_err:
         return jsonify({"error": field_err}), 400
+    if not _parse_bool(data.get("accept_no_returns", False)):
+        return jsonify(
+            {
+                "error": "Debes confirmar que aceptas la política de venta final (sin devoluciones una vez entregada la obra)."
+            }
+        ), 400
     artwork_ids = data.get("artwork_ids") or []
     if not isinstance(artwork_ids, list) or not artwork_ids:
         return jsonify({"error": "Tu carrito está vacío."}), 400

@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/styles.css?v=24">
+  <link rel="stylesheet" href="/static/css/styles.css?v=25">
 </head>
 <body data-initial-slug="{{ initial_artwork_slug or '' }}" data-meta-pixel="{{ meta_pixel_id or '' }}" data-tiktok-pixel="{{ tiktok_pixel_id or '' }}">
   <!-- Toast Container -->
@@ -704,9 +704,18 @@
                   <label for="co-notes">Notas adicionales (opcional)</label>
                   <input id="co-notes" type="text" placeholder="Horario preferente, enmarcado, etc.">
                 </div>
-                <p class="checkout-policy-note">
-                  Verifica tu dirección y código postal antes de pagar. Si cancelas antes de entregar el paquete a paquetería podemos anular la guía; una vez entregado a paquetería, el costo de envío no es reembolsable.
-                </p>
+                <div class="checkout-policy-box" role="note" aria-label="Política de venta final y envíos">
+                  <p class="checkout-policy-title">Aviso importante antes de pagar</p>
+                  <ul class="checkout-policy-list">
+                    <li><strong>Venta final · Sin devoluciones:</strong> Al ser obras originales únicas (1/1), <strong>no se aceptan cambios ni devoluciones por arrepentimiento o cambio de opinión una vez entregada la obra</strong>. Verifica medidas y la vista en ambiente antes de comprar.</li>
+                    <li><strong>Cancelaciones:</strong> Solo disponibles antes de entregar el paquete a la paquetería. Una vez entregado, el envío no es reembolsable.</li>
+                    <li><strong>Daño en traslado (envío asegurado):</strong> Si llegara dañada por la paquetería, repórtalo en las primeras <strong>48 horas</strong> tras la entrega con fotos/video del empaque y la obra para activar el seguro.</li>
+                  </ul>
+                </div>
+                <label class="check-line checkout-accept-check">
+                  <input id="co-accept-policy" type="checkbox" required>
+                  <span>Confirmo medidas y dirección, y acepto que la compra es <strong>venta final (sin devoluciones una vez entregada la obra)</strong> y los <button type="button" id="co-open-terms-btn" class="inline-link-btn">Términos y Condiciones</button> <strong class="req-star">*</strong></span>
+                </label>
                 <div id="checkout-error" class="form-error hidden"></div>
                 <button type="submit" id="checkout-submit-btn" class="btn btn-gold btn-full">Confirmar pedido y continuar</button>
               </form>
@@ -1389,8 +1398,8 @@
         <p>Cada obra publicada es una pieza física única (1/1), salvo que se indique lo contrario. Las piezas marcadas como «Solo exhibición» no están a la venta. Los colores reales pueden variar ligeramente respecto a la pantalla.</p>
         <h4>3. Precios, pagos y reservas</h4>
         <p>Los precios se expresan en pesos mexicanos (MXN) e incluyen el certificado correspondiente. Los pagos en línea se procesan de forma segura con Mercado Pago (tarjeta, SPEI, MSI u OXXO).</p>
-        <h4>4. Envíos asegurados y cancelaciones</h4>
-        <p>Los envíos nacionales se cotizan por código postal mediante Envia.com en empaque reforzado. Cualquier cancelación posterior a la emisión de guía deberá solicitarse antes de entregar la obra a la paquetería.</p>
+        <h4>4. Envíos asegurados, cancelaciones y devoluciones</h4>
+        <p>Los envíos nacionales se cotizan por código postal mediante Envia.com en empaque reforzado. Al tratarse de obras originales únicas (1/1), <strong>todas las ventas son finales y no se aceptan cambios ni devoluciones por arrepentimiento o cambio de opinión una vez entregada la obra</strong>. Las cancelaciones solo son posibles antes de entregar el paquete a la paquetería (una vez entregado, el envío no es reembolsable). En caso de daño comprobable durante el traslado, deberás reportarlo dentro de las <strong>48 horas</strong> posteriores a la entrega con fotos o video del empaque y la obra para hacer válido el seguro de envío.</p>
         <h4>5. Certificados y propiedad intelectual</h4>
         <p>Las obras de Humberto Batista Galán incluyen Certificado de Autenticidad; las obras de otros artistas incluyen Certificado de Procedencia y registro en catálogo. Todos los derechos de autor pertenecen a su respectivo titular.</p>
         <h4>6. Aviso de Privacidad y comunicaciones</h4>
@@ -1403,6 +1412,6 @@
   </div>
 
   <script src="/static/js/pixels.js?v=1"></script>
-  <script src="/static/js/app.js?v=29"></script>
+  <script src="/static/js/app.js?v=30"></script>
 </body>
 </html>

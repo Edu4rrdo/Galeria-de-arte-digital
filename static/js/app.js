@@ -1837,6 +1837,13 @@
       return;
     }
 
+    const acceptPolicy = Boolean(document.getElementById("co-accept-policy")?.checked);
+    if (!acceptPolicy) {
+      errEl.textContent = "Debes confirmar que aceptas la política de venta final (sin devoluciones una vez entregada la obra) antes de pagar.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
     try {
       const shippingInsured = document.getElementById("co-insured")
         ? document.getElementById("co-insured").checked
@@ -1851,6 +1858,7 @@
           shipping_service: state.selectedRate ? state.selectedRate.service : "",
           shipping_insured: shippingInsured,
           payment_method: paymentMethod,
+          accept_no_returns: acceptPolicy,
           notes: document.getElementById("co-notes").value.trim(),
         },
       });
@@ -3827,6 +3835,7 @@
     document.getElementById("cdm-confirm-btn").addEventListener("click", confirmPendingDelete);
     document.getElementById("open-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
     document.getElementById("footer-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
+    document.getElementById("co-open-terms-btn")?.addEventListener("click", () => openModal("terms-modal"));
     document.getElementById("manage-promos-search")?.addEventListener("input", renderManagePromos);
     document.getElementById("promos-notify-send-btn")?.addEventListener("click", async () => {
       const artId = Number(document.getElementById("promos-notify-artwork")?.value || 0);
