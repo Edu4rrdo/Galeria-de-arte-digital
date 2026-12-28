@@ -2119,6 +2119,15 @@
         Boolean(s.shipping_insured_default !== false);
       document.getElementById("set-auto-generate-label").checked =
         Boolean(s.auto_generate_label !== false);
+      const mpFee = s.mp_fee || {};
+      const mpFeeEn = document.getElementById("set-mp-fee-enabled");
+      const mpFeePct = document.getElementById("set-mp-fee-pct");
+      const mpFeeFix = document.getElementById("set-mp-fee-fixed");
+      const mpFeeIva = document.getElementById("set-mp-fee-iva");
+      if (mpFeeEn) mpFeeEn.checked = Boolean(mpFee.enabled !== false);
+      if (mpFeePct) mpFeePct.value = mpFee.percent != null ? mpFee.percent : 3.49;
+      if (mpFeeFix) mpFeeFix.value = mpFee.fixed_mxn != null ? mpFee.fixed_mxn : 4.00;
+      if (mpFeeIva) mpFeeIva.value = mpFee.iva_percent != null ? mpFee.iva_percent : 16;
       const metaEl = document.getElementById("set-meta-pixel");
       const ttEl = document.getElementById("set-tiktok-pixel");
       if (metaEl) metaEl.value = s.meta_pixel_id || "";
@@ -2373,7 +2382,12 @@
           </td>
           <td>${esc(a.category)}</td>
           <td>${esc(a.dimensions)}</td>
-          <td><strong>${a.status === "exhibicion" ? "—" : fmtMXN(a.price_mxn)}</strong></td>
+          <td>
+            <strong>${a.status === "exhibicion" ? "—" : fmtMXN(a.price_mxn)}</strong>
+            ${a.status !== "exhibicion" && a.base_price_mxn != null && Math.abs(a.price_mxn - a.base_price_mxn) >= 1
+              ? `<div class="muted" style="font-size:11px">Neto: ${fmtMXN(a.base_price_mxn)}</div>`
+              : ""}
+          </td>
           <td><span class="status-badge ${a.status}">${statusLabel(a.status)}</span></td>
           <td>${a.featured ? "Sí" : "No"}</td>
           <td>
@@ -2612,6 +2626,42 @@
     canvas.addEventListener("pointercancel", endDrag);
   }
 
+  function calcFinalMpPrice(netPrice) {
+    const base = Number(netPrice || 0);
+    if (!Number.isFinite(base) || base <= 0) return 0;
+    const fee = state.config.mp_fee || { enabled: true, percent: 3.49, fixed_mxn: 4.0, iva_percent: 16 };
+    if (fee.enabled === false) return Math.round(base * 100) / 100;
+    const pct = Math.max(0, Math.min(35, Number(fee.percent ?? 3.49)));
+    const fixed = Math.max(0, Math.min(500, Number(fee.fixed_mxn ?? 4.0)));
+    const iva = Math.max(0, Math.min(30, Number(fee.iva_percent ?? 16)));
+    const r = (pct / 100) * (1 + iva / 100);
+    const f = fixed * (1 + iva / 100);
+    if (r >= 0.9) return base;
+    return Math.ceil((base + f) / (1 - r));
+  }
+
+  function updateArtworkFinalPricePreview() {
+    const el = document.getElementById("af-price-final-preview");
+    if (!el) return;
+    const status = document.getElementById("af-status")?.value || "disponible";
+    if (status === "exhibicion") {
+      el.textContent = "Solo exhibición (no se publica precio).";
+      return;
+    }
+    const raw = parseFloat(document.getElementById("af-price")?.value || "");
+    if (!Number.isFinite(raw) || raw <= 0) {
+      el.textContent = "";
+      return;
+    }
+    const fee = state.config.mp_fee || { enabled: true };
+    if (fee.enabled === false) {
+      el.textContent = `Precio público final: ${fmtMXN(raw)} MXN (comisión MP desactivada).`;
+      return;
+    }
+    const finalPrice = calcFinalMpPrice(raw);
+    el.textContent = `Precio público final (con comisión MP): ${fmtMXN(finalPrice)} MXN`;
+  }
+
   function openArtworkForm(art = null) {
     document.getElementById("af-error").classList.add("hidden");
     document.getElementById("artwork-form").reset();
@@ -2620,7 +2670,9 @@
     document.getElementById("art-form-heading").textContent = art ? "Editar obra" : "Nueva obra";
     document.getElementById("af-title").value = art ? art.title : "";
     document.getElementById("af-dimensions").value = art ? art.dimensions : "";
-    document.getElementById("af-price").value = art ? art.price_mxn : "";
+    document.getElementById("af-price").value = art
+      ? (art.base_price_mxn != null ? art.base_price_mxn : art.price_mxn)
+      : "";
     document.getElementById("af-category").value = art ? art.category : (state.config.categories[0] || "");
     const newCatInp = document.getElementById("af-category-new");
     if (newCatInp) {
@@ -2645,6 +2697,7 @@
       submitBtn.textContent = "Guardar obra";
     }
     if (cancelBtn) cancelBtn.disabled = false;
+    updateArtworkFinalPricePreview();
     openModal("artwork-form-modal");
   }
 
@@ -2780,12 +2833,21 @@
           origin_state: document.getElementById("set-origin-state").value.trim().toUpperCase(),
           shipping_insured_default: document.getElementById("set-shipping-insured-default").checked,
           auto_generate_label: document.getElementById("set-auto-generate-label").checked,
+          mp_fee_pass_through: document.getElementById("set-mp-fee-enabled")?.checked !== false,
+          mp_fee_percent: parseFloat(document.getElementById("set-mp-fee-pct")?.value || "3.49"),
+          mp_fee_fixed_mxn: parseFloat(document.getElementById("set-mp-fee-fixed")?.value || "4.00"),
+          mp_fee_iva_percent: parseFloat(document.getElementById("set-mp-fee-iva")?.value || "16"),
           meta_pixel_id: (document.getElementById("set-meta-pixel")?.value || "").trim(),
           tiktok_pixel_id: (document.getElementById("set-tiktok-pixel")?.value || "").trim(),
         },
       });
       state.config = { ...state.config, ...res.settings };
       applyBranding();
+      state.lastQuotedKey = "";
+      state.shippingRates = [];
+      state.selectedRate = null;
+      await loadArtworks();
+      renderManageArtworks();
       toast("Configuración guardada.", "success");
     } catch (err) {
       toast(err.message, "error");
@@ -3963,7 +4025,9 @@
     document.getElementById("artwork-form").addEventListener("submit", saveArtworkForm);
     document.getElementById("af-status").addEventListener("change", (e) => {
       document.getElementById("af-price").required = e.target.value !== "exhibicion";
+      updateArtworkFinalPricePreview();
     });
+    document.getElementById("af-price")?.addEventListener("input", updateArtworkFinalPricePreview);
     document.getElementById("af-category").addEventListener("change", (e) => {
       const inp = document.getElementById("af-category-new");
       const isNew = e.target.value === "__new__";

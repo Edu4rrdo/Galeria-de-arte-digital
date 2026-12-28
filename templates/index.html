@@ -990,6 +990,28 @@
             </label>
 
             <hr class="settings-divider">
+            <h3 class="settings-subtitle">Comisión de Mercado Pago</h3>
+            <p class="muted" style="font-size:12px;margin:-8px 0 14px">Se suma automáticamente al precio público de cada obra y al envío cotizado para que recibas íntegro tu precio neto (fórmula exacta con porcentaje + cuota fija + IVA sobre la comisión).</p>
+            <label class="toggle-row">
+              <input id="set-mp-fee-enabled" type="checkbox">
+              <span><strong>Incluir comisión de Mercado Pago en el precio final</strong> (obras y envíos).</span>
+            </label>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-mp-fee-pct">Porcentaje base (%)</label>
+                <input id="set-mp-fee-pct" type="number" step="0.01" min="0" max="30" placeholder="3.49">
+              </div>
+              <div class="field">
+                <label for="set-mp-fee-fixed">Cuota fija (MXN)</label>
+                <input id="set-mp-fee-fixed" type="number" step="0.01" min="0" max="500" placeholder="4.00">
+              </div>
+              <div class="field">
+                <label for="set-mp-fee-iva">IVA sobre comisión (%)</label>
+                <input id="set-mp-fee-iva" type="number" step="0.1" min="0" max="30" placeholder="16">
+              </div>
+            </div>
+
+            <hr class="settings-divider">
             <h3 class="settings-subtitle">Píxeles de Publicidad (Meta y TikTok)</h3>
             <p class="muted" style="font-size:12px;margin:-8px 0 14px">Aunque todavía no inviertas en anuncios, los píxeles aprenden qué obras ven tus visitantes para crear campañas de retargeting cuando decidas activarlos.</p>
             <div class="field-row">
@@ -1225,8 +1247,9 @@
             <input id="af-dimensions" type="text" placeholder="ej. 60 × 80 cm" required>
           </div>
           <div class="field">
-            <label for="af-price">Precio (MXN)</label>
-            <input id="af-price" type="number" min="0" step="50" required>
+            <label for="af-price">Tu precio neto a recibir (MXN)</label>
+            <input id="af-price" type="number" min="0" step="1" required>
+            <small id="af-price-final-preview" class="muted" style="font-size:11.5px;margin-top:3px"></small>
           </div>
         </div>
         <div class="field-row">
@@ -1412,6 +1435,6 @@
   </div>
 
   <script src="/static/js/pixels.js?v=1"></script>
-  <script src="/static/js/app.js?v=30"></script>
+  <script src="/static/js/app.js?v=31"></script>
 </body>
 </html>

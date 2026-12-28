@@ -48,6 +48,10 @@ DEFAULT_SETTINGS = {
     "origin_state": "VE",
     "shipping_insured_default": "true",
     "auto_generate_label": "true",
+    "mp_fee_pass_through": "true",
+    "mp_fee_percent": "3.49",
+    "mp_fee_fixed_mxn": "4.00",
+    "mp_fee_iva_percent": "16",
 }
 
 

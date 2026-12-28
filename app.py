@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import logging
+import math
 import os
 import re
 import secrets
@@ -449,7 +450,84 @@ def _media_urls(source: str, filename: str) -> tuple[str, str]:
     return f"/media/{source}/{encoded}", f"/media/thumb/{source}/{encoded}"
 
 
-def _serialize_artwork(row, favorite_ids=None, include_folio: bool = False) -> dict:
+def _mp_fee_params(settings: dict | None) -> tuple[bool, float, float]:
+    s = settings or {}
+    enabled = str(s.get("mp_fee_pass_through", "true")).strip().lower() in ("true", "1", "yes", "si", "sí")
+    try:
+        pct = float(s.get("mp_fee_percent", "3.49") or 3.49)
+    except (TypeError, ValueError):
+        pct = 3.49
+    try:
+        fixed = float(s.get("mp_fee_fixed_mxn", "4.00") or 4.00)
+    except (TypeError, ValueError):
+        fixed = 4.00
+    try:
+        iva = float(s.get("mp_fee_iva_percent", "16") or 16.0)
+    except (TypeError, ValueError):
+        iva = 16.0
+    pct = max(0.0, min(35.0, pct))
+    fixed = max(0.0, min(500.0, fixed))
+    iva = max(0.0, min(30.0, iva))
+    r = (pct / 100.0) * (1.0 + iva / 100.0)
+    f = fixed * (1.0 + iva / 100.0)
+    return enabled, r, f
+
+
+def _serialize_mp_fee(settings: dict | None) -> dict:
+    s = settings or {}
+    enabled, _, _ = _mp_fee_params(s)
+    try:
+        pct = max(0.0, min(35.0, float(s.get("mp_fee_percent", "3.49") or 3.49)))
+    except (TypeError, ValueError):
+        pct = 3.49
+    try:
+        fixed = max(0.0, min(500.0, float(s.get("mp_fee_fixed_mxn", "4.00") or 4.00)))
+    except (TypeError, ValueError):
+        fixed = 4.00
+    try:
+        iva = max(0.0, min(30.0, float(s.get("mp_fee_iva_percent", "16") or 16.0)))
+    except (TypeError, ValueError):
+        iva = 16.0
+    return {
+        "enabled": enabled,
+        "percent": round(pct, 2),
+        "fixed_mxn": round(fixed, 2),
+        "iva_percent": round(iva, 2),
+    }
+
+
+def _gross_up_artwork_price(net_price: float, settings: dict | None) -> float:
+    base = round(float(net_price or 0.0), 2)
+    enabled, r, f = _mp_fee_params(settings)
+    if not enabled or base <= 0 or r >= 0.9:
+        return base
+    return float(math.ceil((base + f) / (1.0 - r)))
+
+
+def _gross_up_shipping_price(net_shipping: float, settings: dict | None) -> float:
+    base = round(float(net_shipping or 0.0), 2)
+    enabled, r, _ = _mp_fee_params(settings)
+    if not enabled or base <= 0 or r >= 0.9:
+        return base
+    return float(math.ceil(base / (1.0 - r)))
+
+
+def _apply_shipping_fee_to_quotes(quotes: list[dict], settings: dict | None) -> list[dict]:
+    out = []
+    for q in quotes:
+        item = dict(q)
+        raw_price = round(float(item.get("total_price", item.get("price_mxn", 0)) or 0), 2)
+        charged = _gross_up_shipping_price(raw_price, settings)
+        item["base_price_mxn"] = raw_price
+        item["total_price"] = charged
+        item["price_mxn"] = charged
+        out.append(item)
+    return out
+
+
+def _serialize_artwork(
+    row, favorite_ids=None, include_folio: bool = False, settings: dict | None = None
+) -> dict:
     keys = row.keys()
     slug = (row["slug"] if "slug" in keys else "") or ""
     if slug:
@@ -464,6 +542,10 @@ def _serialize_artwork(row, favorite_ids=None, include_folio: bool = False) -> d
     else:
         image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
         detail_url = image_url
+    base_price = round(float(row["price_mxn"]), 2)
+    final_price = (
+        0.0 if row["status"] == "exhibicion" else _gross_up_artwork_price(base_price, settings)
+    )
     data = {
         "id": row["id"],
         "slug": slug,
@@ -473,7 +555,7 @@ def _serialize_artwork(row, favorite_ids=None, include_folio: bool = False) -> d
         "category": row["category"],
         "technique": row["technique"],
         "description": row["description"],
-        "price_mxn": float(row["price_mxn"]),
+        "price_mxn": final_price,
         "status": row["status"],
         "featured": bool(row["featured"]),
         "image_source": row["image_source"],
@@ -490,8 +572,10 @@ def _serialize_artwork(row, favorite_ids=None, include_folio: bool = False) -> d
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
-    if include_folio and "certificate_folio" in keys:
-        data["certificate_folio"] = row["certificate_folio"] or ""
+    if include_folio:
+        data["base_price_mxn"] = base_price
+        if "certificate_folio" in keys:
+            data["certificate_folio"] = row["certificate_folio"] or ""
     return data
 
 
@@ -1091,7 +1175,7 @@ def artwork_page(slug: str):
             "@type": "Offer",
             "url": art_url,
             "priceCurrency": "MXN",
-            "price": f"{float(art['price_mxn']):.2f}",
+            "price": f"{_gross_up_artwork_price(float(art['price_mxn']), settings):.2f}",
             "availability": (
                 "https://schema.org/InStock"
                 if art["status"] == "disponible"
@@ -1224,6 +1308,7 @@ def _serialize_public_settings(settings: dict, include_origin: bool = False) -> 
         "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
         "shipping_insured_default": settings.get("shipping_insured_default", "true") == "true",
         "auto_generate_label": settings.get("auto_generate_label", "true") == "true",
+        "mp_fee": _serialize_mp_fee(settings),
         "contact_email": settings["contact_email"],
         "artist": _serialize_artist(settings),
         "social": _serialize_social(settings),
@@ -1251,6 +1336,7 @@ def public_config():
                 "shipping_flat_mxn": float(settings["shipping_flat_mxn"] or 0),
                 "shipping_insured_default": settings.get("shipping_insured_default", "true") == "true",
                 "auto_generate_label": settings.get("auto_generate_label", "true") == "true",
+                "mp_fee": _serialize_mp_fee(settings),
                 "categories": get_categories(conn) or CATEGORIES,
                 "mercadopago_enabled": is_mp_configured(),
                 "mercadopago_sandbox": is_mp_sandbox(),
@@ -2482,12 +2568,13 @@ def list_artworks():
             favorite_ids = {r["artwork_id"] for r in fav_rows}
 
         can_manage = bool(user is not None and user["role"] in ("admin", "owner"))
+        settings = get_settings(conn)
         rows = conn.execute(
             f"SELECT * FROM artworks {where_sql} ORDER BY {order_sql}",
             params,
         ).fetchall()
         artworks = [
-            _serialize_artwork(r, favorite_ids, include_folio=can_manage)
+            _serialize_artwork(r, favorite_ids, include_folio=can_manage, settings=settings)
             for r in rows
         ]
         return jsonify(
@@ -2519,10 +2606,11 @@ def get_artwork(artwork_id: int):
             if fav:
                 favorite_ids.add(artwork_id)
         can_manage = bool(user is not None and user["role"] in ("admin", "owner"))
+        settings = get_settings(conn)
         return jsonify(
             {
                 "artwork": _serialize_artwork(
-                    row, favorite_ids, include_folio=can_manage
+                    row, favorite_ids, include_folio=can_manage, settings=settings
                 )
             }
         )
@@ -3129,7 +3217,7 @@ def shipping_quote():
             {
                 "destination": dest_info,
                 "insured": insured,
-                "quotes": quotes,
+                "quotes": _apply_shipping_fee_to_quotes(quotes, settings),
                 "packages": [estimate_package_from_artwork(a) for a in artworks],
             }
         )
@@ -3278,8 +3366,12 @@ def create_order():
                 }
             ), 409
 
-        subtotal = round(sum(float(r["price_mxn"]) for r in rows), 2)
         settings = get_settings(conn)
+        charged_prices = {
+            r["id"]: _gross_up_artwork_price(float(r["price_mxn"]), settings)
+            for r in rows
+        }
+        subtotal = round(sum(charged_prices[r["id"]] for r in rows), 2)
         shipping_service_name = ""
 
         # Seguridad: siempre recalcular/verificar la tarifa de envío real en el servidor.
@@ -3295,8 +3387,9 @@ def create_order():
             except EnviaError as exc:
                 return jsonify({"error": str(exc)}), 400
 
+            quotes_with_fee = _apply_shipping_fee_to_quotes(quotes, settings)
             matched = next(
-                (q for q in quotes if q["carrier"] == shipping_carrier and q["service"] == shipping_service),
+                (q for q in quotes_with_fee if q["carrier"] == shipping_carrier and q["service"] == shipping_service),
                 None,
             )
             if matched is None:
@@ -3388,13 +3481,13 @@ def create_order():
                 )
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (order_id, r["id"], r["title"], r["dimensions"], float(r["price_mxn"])),
+                (order_id, r["id"], r["title"], r["dimensions"], charged_prices[r["id"]]),
             )
             mp_items.append(
                 {
                     "artwork_id": r["id"],
                     "title": r["title"],
-                    "price_mxn": float(r["price_mxn"]),
+                    "price_mxn": charged_prices[r["id"]],
                 }
             )
 
@@ -4112,7 +4205,7 @@ def create_artwork():
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (cur.lastrowid,)).fetchone()
         return jsonify(
             {
-                "artwork": _serialize_artwork(row, include_folio=True),
+                "artwork": _serialize_artwork(row, include_folio=True, settings=get_settings(conn)),
                 "categories": get_categories(conn),
             }
         ), 201
@@ -4218,7 +4311,12 @@ def update_artwork(artwork_id: int):
                 pass
 
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
-        return jsonify({"artwork": _serialize_artwork(row, include_folio=True), "categories": get_categories(conn)})
+        return jsonify(
+            {
+                "artwork": _serialize_artwork(row, include_folio=True, settings=get_settings(conn)),
+                "categories": get_categories(conn),
+            }
+        )
     finally:
         conn.close()
 
@@ -4324,9 +4422,10 @@ def list_trashed_artworks():
             "SELECT * FROM artworks WHERE deleted_at != '' ORDER BY deleted_at DESC, id DESC"
         ).fetchall()
         now_dt = datetime.now(timezone.utc)
+        settings = get_settings(conn)
         items = []
         for r in rows:
-            item = _serialize_artwork(r, include_folio=True)
+            item = _serialize_artwork(r, include_folio=True, settings=settings)
             deleted_dt = _parse_utc(r["deleted_at"])
             expires_dt = deleted_dt + timedelta(days=TRASH_RETENTION_DAYS)
             rem_secs = max(0.0, (expires_dt - now_dt).total_seconds())
@@ -4398,7 +4497,12 @@ def restore_artwork(artwork_id: int):
             artwork_id=artwork_id,
         )
         restored = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
-        return jsonify({"ok": True, "artwork": _serialize_artwork(restored, include_folio=True)})
+        return jsonify(
+            {
+                "ok": True,
+                "artwork": _serialize_artwork(restored, include_folio=True, settings=get_settings(conn)),
+            }
+        )
     finally:
         conn.close()
 
@@ -4690,6 +4794,25 @@ def update_settings():
             updates["auto_generate_label"] = (
                 "true" if _parse_bool(data["auto_generate_label"]) else "false"
             )
+        if "mp_fee_pass_through" in data:
+            updates["mp_fee_pass_through"] = (
+                "true" if _parse_bool(data["mp_fee_pass_through"]) else "false"
+            )
+        for fee_key, lo, hi, label in (
+            ("mp_fee_percent", 0.0, 30.0, "El porcentaje de comisión de Mercado Pago"),
+            ("mp_fee_fixed_mxn", 0.0, 500.0, "La cuota fija de Mercado Pago"),
+            ("mp_fee_iva_percent", 0.0, 30.0, "El IVA de la comisión"),
+        ):
+            if fee_key in data:
+                try:
+                    val = round(float(data[fee_key]), 2)
+                    if not (lo <= val <= hi):
+                        raise ValueError()
+                    updates[fee_key] = f"{val:.2f}"
+                except (TypeError, ValueError):
+                    return jsonify({"error": f"{label} debe estar entre {lo:g} y {hi:g}."}), 400
+        if any(k.startswith("mp_fee_") for k in updates):
+            _QUOTE_CACHE.clear()
         origin_keys = {
             "origin_name": 80,
             "origin_phone": 20,
@@ -4891,8 +5014,11 @@ def manage_notify_promo_artwork(artwork_id: int):
         if not subs:
             return jsonify({"error": "Aún no hay suscriptores activos de promociones."}), 400
         gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
+        settings = get_settings(conn)
         sub_list = [dict(s) for s in subs]
         art_dict = dict(art)
+        if art_dict.get("status") != "exhibicion":
+            art_dict["price_mxn"] = _gross_up_artwork_price(float(art_dict["price_mxn"]), settings)
     finally:
         conn.close()
 
