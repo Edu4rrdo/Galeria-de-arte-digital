@@ -1,0 +1,94 @@
+{# Modal de gestión para publicar o editar obras con recorte interactivo de bordes y vista previa de precio. #}
+  <!-- Modal: Crear / Editar Obra -->
+  <div id="artwork-form-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="artwork-form-modal"></div>
+    <div class="modal-panel">
+      <button class="modal-close" data-close-modal="artwork-form-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="art-form-heading">Nueva obra</h3>
+      <form id="artwork-form" class="modal-form">
+        <input type="hidden" id="af-id">
+        <div class="field">
+          <label for="af-title">Título de la obra</label>
+          <input id="af-title" type="text" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="af-dimensions">Dimensiones</label>
+            <input id="af-dimensions" type="text" placeholder="ej. 60 × 80 cm" required>
+          </div>
+          <div class="field">
+            <label for="af-price">Tu precio neto a recibir (MXN)</label>
+            <input id="af-price" type="number" min="0" step="1" required>
+            <small id="af-price-final-preview" class="muted" style="font-size:11.5px;margin-top:3px"></small>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="af-category">Categoría</label>
+            <select id="af-category"></select>
+            <input id="af-category-new" type="text" class="hidden" placeholder="Nombre de la nueva categoría" maxlength="60" style="margin-top:6px">
+          </div>
+          <div class="field">
+            <label for="af-status">Estado</label>
+            <select id="af-status">
+              <option value="disponible">Disponible</option>
+              <option value="reservada">Reservada</option>
+              <option value="vendida">Vendida</option>
+              <option value="exhibicion">Solo exhibición</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="af-technique">Técnica</label>
+            <input id="af-technique" type="text" placeholder="Óleo sobre lienzo" required>
+          </div>
+          <div class="field">
+            <label for="af-year">Año de creación</label>
+            <input id="af-year" type="text" maxlength="16" placeholder="ej. 2025">
+          </div>
+        </div>
+        <div class="field">
+          <label for="af-artist">Artista</label>
+          <input id="af-artist" type="text" value="Humberto Batista Galán">
+        </div>
+        <div class="field">
+          <label for="af-description">Descripción curatorial</label>
+          <textarea id="af-description" rows="3"></textarea>
+        </div>
+        <div class="field">
+          <label for="af-image">Imagen (JPG, PNG o WebP — opcional al editar)</label>
+          <input id="af-image" type="file" accept=".jpg,.jpeg,.png,.webp">
+        </div>
+        <label class="toggle-row">
+          <input id="af-auto-crop" type="checkbox" checked>
+          <span>Recortar bordes y pared automáticamente</span>
+        </label>
+        <div id="af-crop-preview-wrap" class="crop-preview-wrap hidden">
+          <div class="crop-preview-head">
+            <span id="af-crop-status" class="muted">Detectando bordes de la obra…</span>
+            <div class="crop-preview-actions">
+              <button type="button" id="af-crop-redetect" class="btn btn-outline btn-xs">Auto</button>
+              <button type="button" id="af-crop-full" class="btn btn-ghost btn-xs">Sin recorte</button>
+            </div>
+          </div>
+          <div class="crop-stage">
+            <canvas id="af-crop-canvas"></canvas>
+          </div>
+        </div>
+        <label class="toggle-row">
+          <input id="af-featured" type="checkbox">
+          <span>Marcar como obra destacada</span>
+        </label>
+        <div id="af-error" class="form-error hidden"></div>
+        <div id="af-upload-status" class="upload-progress-note hidden" role="status" aria-live="polite">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span id="af-upload-status-text">Subiendo y procesando imagen en máxima calidad…</span>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="af-cancel-btn" class="btn btn-ghost" data-close-modal="artwork-form-modal">Cancelar</button>
+          <button type="submit" id="af-submit-btn" class="btn btn-gold">Guardar obra</button>
+        </div>
+      </form>
+    </div>
+  </div>

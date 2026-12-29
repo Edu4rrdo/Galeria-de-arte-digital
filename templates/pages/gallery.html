@@ -1,0 +1,43 @@
+{# Vista 1: Recorrido virtual inmersivo con selector de salas temáticas, acabado de pared y tira de miniaturas. #}
+      <!-- VISTA 1: RECORRIDO VIRTUAL -->
+      <section id="view-gallery" class="view active">
+        {% include "partials/artist_card.html" %}
+
+        <div class="gallery-toolbar" id="virtual-room-anchor">
+          <div class="room-tabs" id="room-tabs" aria-label="Salas temáticas"></div>
+          <div class="wall-picker" aria-label="Acabado de pared">
+            <span class="wall-label">Pared:</span>
+            <button class="wall-swatch active" data-wall="obsidian" title="Obsidiana"></button>
+            <button class="wall-swatch" data-wall="ivory" title="Marfil Museo"></button>
+            <button class="wall-swatch" data-wall="stone" title="Piedra Cálida"></button>
+          </div>
+        </div>
+
+        <div class="virtual-room" id="virtual-room" data-wall="obsidian">
+          <div class="room-spotlight"></div>
+          <div class="room-ceiling-track"></div>
+
+          <button class="room-arrow room-arrow-prev" id="room-prev" aria-label="Obra anterior">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          </button>
+
+          <div class="room-stage">
+            <div class="exhibit-frame-wrap">
+              <div class="exhibit-frame" id="exhibit-frame">
+                <img id="exhibit-img" src="" alt="" fetchpriority="high" decoding="async" />
+              </div>
+              <div class="exhibit-shadow"></div>
+            </div>
+
+            {% include "partials/exhibit_card.html" %}
+          </div>
+
+          <button class="room-arrow room-arrow-next" id="room-next" aria-label="Siguiente obra">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+
+          <div class="room-floor"></div>
+        </div>
+
+        <div class="thumb-strip" id="thumb-strip" aria-label="Miniaturas de la sala"></div>
+      </section>

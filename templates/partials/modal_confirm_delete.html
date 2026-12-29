@@ -1,0 +1,21 @@
+{# Modal de confirmación antes de enviar una obra a la Papelera de 30 días. #}
+  <!-- Modal: Confirmar eliminación de obra -->
+  <div id="confirm-delete-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cdm-heading">
+    <div class="modal-backdrop" data-close-modal="confirm-delete-modal"></div>
+    <div class="modal-panel confirm-delete-panel">
+      <button type="button" class="modal-close" data-close-modal="confirm-delete-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="cdm-heading">¿Seguro que quieres eliminarlo?</h3>
+      <div class="confirm-art-preview">
+        <img id="cdm-thumb" class="table-thumb" src="" alt="">
+        <div>
+          <strong id="cdm-title"></strong>
+          <div id="cdm-meta" class="muted" style="font-size:12px"></div>
+        </div>
+      </div>
+      <p id="cdm-message" class="confirm-delete-msg"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal="confirm-delete-modal">Cancelar</button>
+        <button type="button" id="cdm-confirm-btn" class="btn btn-danger">Sí, eliminar</button>
+      </div>
+    </div>
+  </div>

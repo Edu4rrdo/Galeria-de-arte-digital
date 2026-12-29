@@ -21,22 +21,60 @@ Plantilla inicial de galería de arte virtual inmersiva con tienda en línea int
 ## Estructura del Proyecto
 
 ```text
-├── app.py                 # Servidor Flask y API REST
-├── db.py                  # Esquema SQLite, migraciones y helpers
-├── payments_mp.py         # Integración Mercado Pago (Checkout Pro + webhooks)
-├── shipping_envia.py      # Integración Envia.com (cotización, seguro y guías PDF)
-├── mailer.py              # Envío de códigos de verificación (SMTP / Resend)
-├── scripts/build_thumbs.py # Generador idempotente de miniaturas WebP/JPG
-├── catalog_seed.py        # Catálogo inicial de obras en img/
-├── img/                   # Obras base de la colección
-├── templates/index.html   # Interfaz web SPA
-├── static/css/styles.css  # Estilos editoriales de museo
-├── static/js/app.js       # Lógica del recorrido virtual, tienda y panel
-├── Dockerfile             # Imagen compatible con linux/amd64 y linux/arm64
-├── docker-compose.yml     # Despliegue aislado en 127.0.0.1
-├── requirements.txt       # Dependencias Python
-└── .env.example           # Plantilla de variables de entorno (sin secretos)
+├── app.py                        # Punto de entrada Flask (config, CSRF, cabeceras, errores y blueprints)
+├── backend/
+│   ├── core.py                   # Constantes, rate-limit, sesiones/TOTP, validadores, media y serializadores
+│   ├── data/
+│   │   ├── db.py                 # Esquema SQLite, migraciones idempotentes y helpers de BD
+│   │   └── catalog_seed.py       # Catálogo curatorial inicial de obras en img/
+│   ├── services/
+│   │   ├── payments_mp.py        # Integración Mercado Pago (Checkout Pro Orders API + webhooks HMAC)
+│   │   ├── shipping_envia.py     # Integración Envia.com (CP, cotización, seguro, guías PDF y rastreo)
+│   │   ├── mailer.py             # Correos transaccionales (SMTP / Resend)
+│   │   ├── certificate_pdf.py    # Generador de Certificados de Autenticidad/Procedencia en PDF
+│   │   ├── artwork_crop.py       # Detección automática de bordes/pared y recorte de perspectiva
+│   │   ├── totp_auth.py          # Autenticación 2FA TOTP (RFC 6238), QR SVG y códigos de respaldo
+│   │   └── order_workflow.py     # Orquestación de cotizaciones, guías, rastreo, avisos y pagos MP
+│   └── routes/
+│       ├── public.py             # Páginas públicas, SEO, auth, registro verificado y Mi Cuenta
+│       ├── catalog.py            # Catálogo, favoritos y entrega optimizada WebP/JPG (/media/*)
+│       ├── checkout.py           # Envíos, checkout MP, direcciones, pedidos y reclamos de daño (48h)
+│       ├── admin.py              # Panel de Gestión (obras, papelera, categorías, PDF, pedidos, config, usuarios)
+│       └── webhooks.py           # Webhooks verificados de Mercado Pago y Envia.com
+├── templates/
+│   ├── base.html                 # Plantilla base HTML5 (SEO/OG, JSON-LD, favicons, fuentes, CSS y JS)
+│   ├── index.html                # Entrada SPA que conecta auth-gate, layout, páginas y modales
+│   ├── pages/                    # Vistas principales (gallery, catalog, orders, addresses, account, cart, manage)
+│   └── partials/                 # Header, footer, auth_gate, tarjetas y modales reutilizables
+├── static/
+│   ├── css/                      # Hojas por capas en orden estricto de cascada:
+│   │   ├── base.css              # Variables (:root), reset tipográfico y utilidades globales
+│   │   ├── layout.css            # App shell, barra superior flotante, marco de vistas y footer
+│   │   ├── components.css        # Botones, formularios, badges, modales, zoom, cajón y toasts
+│   │   └── pages.css             # Vistas, sala virtual, catálogo, gestión, carrito y @media responsive
+│   └── js/                       # Módulos ES6 nativos (type="module"):
+│       ├── main.js               # Arranque init(), auth, 2FA, Mi Cuenta, navegación y eventos globales
+│       ├── state.js              # Estado central, carrito en localStorage y utilidades UI
+│       ├── api.js                # Cliente fetch con JSON, cookies y cabecera X-CSRF-Token
+│       ├── pixels.js             # Meta Pixel y TikTok Pixel (eventos de conversión)
+│       ├── gallery.js            # Identidad visual, sala virtual, catálogo, favoritos, escala en sala y zoom
+│       ├── cart.js               # Carrito de página completa y libreta de direcciones
+│       ├── checkout.js           # Cotizaciones Envia.com, checkout MP, pedidos y reclamos 48h
+│       └── admin.js              # Panel de Gestión, recorte interactivo, papelera y certificados PDF
+├── scripts/build_thumbs.py       # Generador idempotente de miniaturas WebP/JPG
+├── img/                          # Obras base de la colección
+├── Dockerfile                    # Imagen compatible con linux/amd64 y linux/arm64
+├── docker-compose.yml            # Despliegue aislado en 127.0.0.1
+├── requirements.txt              # Dependencias Python
+└── .env.example                  # Plantilla de variables de entorno (sin secretos)
 ```
+
+## Mapa de Capas y Flujo de Dependencias
+
+- **Backend:** `app.py` registra los 5 Blueprints de `backend/routes/` → estos consumen helpers/validadores de `backend/core.py` y orquestación de `backend/services/` → la persistencia vive exclusivamente en `backend/data/`.
+- **Plantillas:** `templates/index.html` extiende `templates/base.html` y compone `pages/` y `partials/` manteniendo el mismo DOM en el cliente.
+- **CSS (cascada):** se carga en orden `base.css` → `layout.css` → `components.css` → `pages.css` (con las reglas responsive al final de `pages.css`).
+- **JavaScript (ES6):** `main.js` carga `pixels.js` e importa `state.js`, `api.js`, `gallery.js`, `cart.js`, `checkout.js` y `admin.js`, compartiendo una sola instancia de estado.
 
 ## Seguridad y Variables de Entorno
 

@@ -161,7 +161,8 @@ def _draw_double_border(c: canvas.Canvas) -> None:
 
 def _draw_logo_emblem(c: canvas.Canvas, cx: float, cy: float, radius: float = 20.0) -> None:
     """Dibuja el isotipo GA oficial (static/logo-mark.png) con respaldo vectorial."""
-    logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "logo-mark.png")
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    logo_path = os.path.join(repo_root, "static", "logo-mark.png")
     if os.path.isfile(logo_path):
         try:
             with Image.open(logo_path) as raw:

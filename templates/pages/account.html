@@ -1,0 +1,168 @@
+{# Vista 3D: Panel de Mi Cuenta para editar perfil, correo verificado, contraseña, promociones y 2FA. #}
+      <!-- VISTA 3D: MI CUENTA -->
+      <section id="view-account" class="view">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">MI PERFIL</p>
+            <h2>Mi Cuenta</h2>
+          </div>
+        </div>
+
+        <div class="account-summary-bar">
+          <div class="account-summary-left">
+            <div class="account-avatar" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="8.5" r="4"></circle>
+                <path d="M4.5 20.5c0-3.87 3.36-6.5 7.5-6.5s7.5 2.63 7.5 6.5z"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="account-summary-name" id="account-summary-name"></div>
+              <div class="muted" style="font-size:13px">
+                @<span id="account-summary-username"></span> · <span id="account-summary-email"></span>
+              </div>
+            </div>
+          </div>
+          <span class="role-badge" id="account-summary-role"></span>
+        </div>
+
+        <div class="account-grid">
+          <div class="account-card">
+            <h3>Nombre real</h3>
+            <p class="muted" style="font-size:12.5px;margin:0 0 14px">Este nombre se muestra en tu perfil y al preparar tus pedidos.</p>
+            <form id="account-profile-form">
+              <div class="field">
+                <label for="acc-full-name">Nombre completo</label>
+                <input id="acc-full-name" type="text" minlength="2" maxlength="80" required>
+              </div>
+              <label class="toggle-row" style="margin:6px 0 6px">
+                <input id="acc-marketing-optin" type="checkbox">
+                <span>Recibir correos de promociones y nuevas obras</span>
+              </label>
+              <p class="muted" style="font-size:12px;margin:0 0 12px">Puedes activar o desactivar esta suscripción cuando quieras.</p>
+              <div id="acc-profile-error" class="form-error hidden" role="alert"></div>
+              <button type="submit" id="acc-profile-btn" class="btn btn-gold">Guardar cambios</button>
+            </form>
+          </div>
+
+          <div class="account-card">
+            <h3>Correo electrónico</h3>
+            <p class="muted" style="font-size:12.5px;margin:0 0 14px">Te enviaremos un código de 6 dígitos al nuevo correo para verificarlo.</p>
+            <form id="account-email-form">
+              <div class="field">
+                <label for="acc-new-email">Nuevo correo electrónico</label>
+                <input id="acc-new-email" type="email" placeholder="nuevo@correo.com" required>
+              </div>
+              <div class="field">
+                <label for="acc-email-password">Tu contraseña actual</label>
+                <input id="acc-email-password" type="password" placeholder="••••••••" required>
+              </div>
+              <div id="acc-email-error" class="form-error hidden" role="alert"></div>
+              <button type="submit" id="acc-email-btn" class="btn btn-gold">Enviar código al nuevo correo</button>
+            </form>
+
+            <form id="account-email-verify-form" class="hidden" autocomplete="off">
+              <p class="otp-intro" style="text-align:left">
+                Enviamos un código de 6 dígitos a <strong id="acc-email-verify-display"></strong>. Ingresa el código para confirmar el cambio.
+              </p>
+              <div class="field">
+                <label for="acc-email-code">Código de 6 dígitos</label>
+                <input id="acc-email-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+              </div>
+              <div id="acc-email-verify-error" class="form-error hidden" role="alert"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="submit" id="acc-email-verify-btn" class="btn btn-gold">Confirmar correo</button>
+                <button type="button" id="acc-email-cancel-btn" class="btn btn-ghost">Cancelar</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="account-card">
+            <h3>Cambiar contraseña</h3>
+            <p class="muted" style="font-size:12.5px;margin:0 0 14px">Usa al menos 8 caracteres combinando letras y números.</p>
+            <form id="account-password-form">
+              <div class="field">
+                <label for="acc-cur-password">Contraseña actual</label>
+                <input id="acc-cur-password" type="password" placeholder="••••••••" required>
+              </div>
+              <div class="field">
+                <label for="acc-new-password">Nueva contraseña</label>
+                <input id="acc-new-password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
+              </div>
+              <div class="field">
+                <label for="acc-confirm-password">Confirmar nueva contraseña</label>
+                <input id="acc-confirm-password" type="password" minlength="8" placeholder="Repite la nueva contraseña" required>
+              </div>
+              <div id="acc-password-error" class="form-error hidden" role="alert"></div>
+              <button type="submit" id="acc-password-btn" class="btn btn-gold">Actualizar contraseña</button>
+            </form>
+          </div>
+
+          <div class="account-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+              <h3 style="margin:0">Seguridad 2FA (Authenticator)</h3>
+              <span id="acc-2fa-badge" class="status-badge"></span>
+            </div>
+            <p class="muted" id="acc-2fa-desc" style="font-size:12.5px;margin:0 0 14px"></p>
+
+            <!-- Cuando 2FA está activo -->
+            <div id="acc-2fa-enabled-box" class="hidden">
+              <p class="muted" style="font-size:12.5px;margin:0 0 12px">
+                Códigos de respaldo disponibles: <strong id="acc-2fa-remaining" style="color:var(--gold-bright)">0</strong>
+              </p>
+              <form id="acc-2fa-regen-form">
+                <div class="field">
+                  <label for="acc-2fa-regen-pw">Contraseña actual para regenerar códigos</label>
+                  <input id="acc-2fa-regen-pw" type="password" placeholder="••••••••" required>
+                </div>
+                <div id="acc-2fa-regen-error" class="form-error hidden" role="alert"></div>
+                <button type="submit" class="btn btn-outline btn-sm">Generar 8 códigos nuevos</button>
+              </form>
+
+              <div id="acc-2fa-new-codes-box" class="hidden" style="margin-top:14px">
+                <p class="muted" style="font-size:12px;margin:0 0 8px">Guarda estos nuevos códigos (se muestran una sola vez):</p>
+                <div id="acc-2fa-codes-grid" class="recovery-codes-grid"></div>
+                <button type="button" id="acc-2fa-copy-codes-btn" class="btn btn-gold btn-sm" style="margin-top:10px">Copiar códigos</button>
+              </div>
+
+              <div id="acc-2fa-disable-wrap" class="hidden" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border-subtle)">
+                <form id="acc-2fa-disable-form">
+                  <div class="field">
+                    <label for="acc-2fa-dis-pw">Contraseña actual</label>
+                    <input id="acc-2fa-dis-pw" type="password" placeholder="••••••••" required>
+                  </div>
+                  <div class="field">
+                    <label for="acc-2fa-dis-code">Código 2FA o respaldo</label>
+                    <input id="acc-2fa-dis-code" type="text" maxlength="12" placeholder="000000" required>
+                  </div>
+                  <div id="acc-2fa-dis-error" class="form-error hidden" role="alert"></div>
+                  <button type="submit" class="btn btn-danger btn-sm">Desactivar 2FA</button>
+                </form>
+              </div>
+            </div>
+
+            <!-- Cuando 2FA está desactivado (clientes opcionales) -->
+            <div id="acc-2fa-disabled-box" class="hidden">
+              <button type="button" id="acc-2fa-start-btn" class="btn btn-gold btn-sm">Activar 2FA con Authenticator</button>
+              <form id="acc-2fa-setup-form" class="hidden" style="margin-top:14px">
+                <div class="totp-qr-wrap">
+                  <img id="acc-2fa-qr" src="" alt="Código QR 2FA">
+                </div>
+                <div class="totp-secret-box">
+                  <code id="acc-2fa-secret"></code>
+                </div>
+                <div class="field">
+                  <label for="acc-2fa-enable-pw">Tu contraseña actual</label>
+                  <input id="acc-2fa-enable-pw" type="password" placeholder="••••••••" required>
+                </div>
+                <div class="field">
+                  <label for="acc-2fa-enable-code">Código de 6 dígitos</label>
+                  <input id="acc-2fa-enable-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" required>
+                </div>
+                <div id="acc-2fa-enable-error" class="form-error hidden" role="alert"></div>
+                <button type="submit" class="btn btn-gold btn-sm">Confirmar y activar 2FA</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>

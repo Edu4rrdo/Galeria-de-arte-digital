@@ -1,0 +1,33 @@
+{# Vista 2: Catálogo y tienda en línea con buscador, filtros por categoría/estado, ordenamiento y grilla. #}
+      <!-- VISTA 2: CATÁLOGO & TIENDA -->
+      <section id="view-catalog" class="view">
+        {% include "partials/catalog_hero_card.html" %}
+
+        <div class="catalog-controls">
+          <div class="search-box">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input id="catalog-search" type="search" placeholder="Buscar por título, técnica, medida o tema…">
+          </div>
+          <select id="catalog-category" aria-label="Filtrar por categoría"></select>
+          <select id="catalog-status" aria-label="Filtrar por disponibilidad">
+            <option value="">Todos los estados</option>
+            <option value="disponible">Disponibles</option>
+            <option value="reservada">Reservadas</option>
+            <option value="vendida">Vendidas</option>
+            <option value="exhibicion">Solo exhibición</option>
+          </select>
+          <select id="catalog-sort" aria-label="Ordenar obras">
+            <option value="curated">Orden curatorial</option>
+            <option value="price_asc">Precio: menor a mayor</option>
+            <option value="price_desc">Precio: mayor a menor</option>
+            <option value="title_asc">Título A–Z</option>
+            <option value="newest">Más recientes</option>
+          </select>
+        </div>
+
+        <div class="catalog-meta-line">
+          <span id="catalog-count-label"></span>
+        </div>
+
+        <div id="catalog-grid" class="catalog-grid"></div>
+      </section>

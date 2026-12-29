@@ -1,0 +1,70 @@
+{# Modal de formulario para agregar o editar una dirección de envío con autocompletado por CP. #}
+  <!-- Modal: Crear / Editar Dirección de Envío -->
+  <div id="address-form-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="addr-form-heading">
+    <div class="modal-backdrop" data-close-modal="address-form-modal"></div>
+    <div class="modal-panel">
+      <button class="modal-close" data-close-modal="address-form-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="addr-form-heading">Agregar dirección</h3>
+      <form id="address-form" class="modal-form">
+        <input type="hidden" id="addr-id">
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-label">Alias / Etiqueta</label>
+            <input id="addr-label" type="text" maxlength="40" placeholder="Casa, Oficina, Taller…" required>
+          </div>
+          <div class="field">
+            <label for="addr-phone">Teléfono / WhatsApp</label>
+            <input id="addr-phone" type="tel" placeholder="ej. 229 000 0000" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="addr-recipient">Nombre de quien recibe</label>
+          <input id="addr-recipient" type="text" maxlength="80" placeholder="Nombre completo" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-cp">Código Postal (5 dígitos)</label>
+            <input id="addr-cp" type="text" inputmode="numeric" maxlength="5" placeholder="ej. 06600" required>
+          </div>
+          <div class="field">
+            <label for="addr-district">Colonia</label>
+            <input id="addr-district" type="text" list="addr-district-list" placeholder="Se llena con tu CP" required>
+            <datalist id="addr-district-list"></datalist>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-street">Calle</label>
+            <input id="addr-street" type="text" maxlength="100" placeholder="Nombre de la calle" required>
+          </div>
+          <div class="field">
+            <label for="addr-number">Número ext. / int.</label>
+            <input id="addr-number" type="text" maxlength="20" placeholder="ej. 222" required>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="addr-city">Ciudad / Municipio</label>
+            <input id="addr-city" type="text" maxlength="80" placeholder="Ciudad" required>
+          </div>
+          <div class="field">
+            <label for="addr-state">Estado (2 letras, ej. VE, CX, NL)</label>
+            <input id="addr-state" type="text" maxlength="4" placeholder="CX" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="addr-references">Referencias (opcional)</label>
+          <input id="addr-references" type="text" maxlength="200" placeholder="Entre calles, color de fachada, portón, etc.">
+        </div>
+        <label class="toggle-row">
+          <input id="addr-default" type="checkbox">
+          <span>Usar como mi dirección principal</span>
+        </label>
+        <div id="addr-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="address-form-modal">Cancelar</button>
+          <button type="submit" class="btn btn-gold">Guardar dirección</button>
+        </div>
+      </form>
+    </div>
+  </div>

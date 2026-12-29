@@ -1,0 +1,42 @@
+{# Modal para reportar daño en envío dentro de las 48 horas posteriores a la entrega con fotos comprimidas. #}
+  <!-- Modal: Reportar daño en envío (Siniestro 48h) -->
+  <div id="damage-claim-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="dc-heading">
+    <div class="modal-backdrop" data-close-modal="damage-claim-modal"></div>
+    <div class="modal-panel">
+      <button type="button" class="modal-close" data-close-modal="damage-claim-modal" aria-label="Cerrar">&times;</button>
+      <p class="eyebrow">ENVÍO ASEGURADO · PLAZO 48 HORAS</p>
+      <h3 id="dc-heading">Reportar daño en envío</h3>
+      <p class="muted" style="font-size:12.5px;margin:0 0 12px">
+        Pedido <strong id="dc-order-code"></strong>. Con estas pruebas levantaremos el siniestro ante la paquetería en tu nombre.
+      </p>
+      <div class="checkout-policy-box" style="margin-bottom:14px">
+        <p class="checkout-policy-title">¿Qué fotos subir? (1 a 4 fotos)</p>
+        <ul class="checkout-policy-list">
+          <li>Caja o empaque exterior donde se vea la <strong>guía pegada</strong>.</li>
+          <li>Empaque interior / protecciones al abrir el paquete.</li>
+          <li>Foto clara del <strong>daño en la obra</strong> o marco.</li>
+        </ul>
+      </div>
+      <form id="damage-claim-form" class="modal-form">
+        <input type="hidden" id="dc-order-id">
+        <div class="field">
+          <label for="dc-description">Describe lo que ocurrió (mín. 15 caracteres)</label>
+          <textarea id="dc-description" rows="4" minlength="15" maxlength="1500" placeholder="Ej. La caja llegó golpeada en la esquina superior y la tela presenta una rasgadura…" required></textarea>
+        </div>
+        <div class="field">
+          <label for="dc-photos">Fotos de evidencia (se comprimen automáticamente)</label>
+          <input id="dc-photos" type="file" accept=".jpg,.jpeg,.png,.webp" multiple required>
+          <div id="dc-previews" class="dc-preview-grid hidden"></div>
+        </div>
+        <div id="dc-error" class="form-error hidden" role="alert"></div>
+        <div id="dc-upload-status" class="upload-progress-note hidden" role="status" aria-live="polite">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span>Comprimiendo y enviando evidencia…</span>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="dc-cancel-btn" class="btn btn-ghost" data-close-modal="damage-claim-modal">Cancelar</button>
+          <button type="submit" id="dc-submit-btn" class="btn btn-gold">Enviar reporte</button>
+        </div>
+      </form>
+    </div>
+  </div>

@@ -1,0 +1,319 @@
+{# Vista 4: Panel de Gestión para administrador y dueño (Resumen, Obras, Pedidos, Promociones, Configuración y Usuarios). #}
+      <!-- VISTA 4: PANEL DE GESTIÓN (ADMIN & DUEÑO) -->
+      <section id="view-manage" class="view">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">ADMINISTRACIÓN DE GALERÍA</p>
+            <h2>Panel de Gestión</h2>
+          </div>
+          <div class="manage-tabs" role="tablist">
+            <button class="manage-tab active" data-manage-tab="overview">Resumen</button>
+            <button class="manage-tab" data-manage-tab="artworks">Obras</button>
+            <button class="manage-tab" data-manage-tab="orders">Pedidos</button>
+            <button class="manage-tab" data-manage-tab="promos">Promociones</button>
+            <button class="manage-tab" data-manage-tab="settings">Configuración</button>
+            <button class="manage-tab hidden" data-manage-tab="users" id="manage-users-tab">Usuarios</button>
+          </div>
+        </div>
+
+        <!-- Tab: Resumen -->
+        <div class="manage-pane active" id="manage-pane-overview">
+          <div class="kpi-grid" id="kpi-grid"></div>
+          <div class="info-card">
+            <h3>Nota sobre esta plantilla</h3>
+            <p>Las obras iniciales fueron cargadas desde la colección base con precios sugeridos en MXN (respetando el precio original de <strong>Guardián del arrecife de cristal</strong>). Puedes ajustar precios, descripciones, imágenes y estados desde la pestaña <strong>Obras</strong>.</p>
+          </div>
+        </div>
+
+        <!-- Tab: Obras -->
+        <div class="manage-pane" id="manage-pane-artworks">
+          <div class="categories-manager" aria-label="Categorías de la galería">
+            <div class="categories-manager-head">
+              <div>
+                <h3>Categorías de la galería</h3>
+                <p class="muted">Crea salas y categorías propias; aparecerán en el Recorrido Virtual, Catálogo y al subir obras.</p>
+              </div>
+              <form id="add-category-form" class="category-add-form">
+                <input id="new-category-input" type="text" class="toolbar-input" minlength="2" maxlength="60" placeholder="Nueva categoría (ej. Marina)" required>
+                <button type="submit" class="btn btn-gold btn-sm">+ Agregar</button>
+              </form>
+            </div>
+            <div id="manage-categories-list" class="category-chips"></div>
+          </div>
+
+          <div class="art-subtabs" role="tablist" aria-label="Vista de obras">
+            <button type="button" class="art-subtab active" data-art-subtab="active">
+              Obras activas (<span id="manage-active-count">0</span>)
+            </button>
+            <button type="button" class="art-subtab" data-art-subtab="trash">
+              Papelera / Restaurar (<span id="manage-trash-count">0</span>)
+            </button>
+          </div>
+
+          <div id="manage-artworks-active-wrap">
+            <div class="pane-toolbar">
+              <input id="manage-art-search" type="search" class="toolbar-input" placeholder="Buscar obra por título o categoría…">
+              <button id="new-artwork-btn" class="btn btn-gold">+ Nueva obra</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Obra</th>
+                    <th>Categoría</th>
+                    <th>Dimensiones</th>
+                    <th>Precio (MXN)</th>
+                    <th>Estado</th>
+                    <th>Destacada</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="manage-artworks-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="manage-artworks-trash-wrap" class="hidden">
+            <div class="trash-notice">
+              Las obras eliminadas se guardan aquí durante <strong>30 días</strong> por si necesitas restaurarlas. Pasado ese plazo se borran permanentemente de forma automática.
+            </div>
+            <div id="manage-trash-list" class="trash-list"></div>
+          </div>
+        </div>
+
+        <!-- Tab: Pedidos -->
+        <div class="manage-pane" id="manage-pane-orders">
+          <div class="pane-toolbar">
+            <p class="muted">Al confirmar un pedido las obras se marcan como <strong>vendida</strong>; al cancelar se liberan a <strong>disponible</strong>.</p>
+            <button id="refresh-manage-orders" class="btn btn-outline btn-sm">Actualizar</button>
+          </div>
+          <div id="manage-orders-list" class="orders-list"></div>
+        </div>
+
+        <!-- Tab: Promociones -->
+        <div class="manage-pane" id="manage-pane-promos">
+          <div class="kpi-grid" id="promos-kpi-grid" style="margin-bottom:16px"></div>
+          <div class="pane-toolbar" style="flex-wrap:wrap;gap:10px">
+            <input id="manage-promos-search" type="search" class="toolbar-input" placeholder="Buscar suscriptor por correo o nombre…">
+            <a href="/api/manage/promotions/export.csv" class="btn btn-outline btn-sm" id="promos-export-csv-btn">Exportar CSV</a>
+          </div>
+          <div class="promo-notify-box">
+            <div>
+              <strong>Avisar nueva obra o promoción por correo</strong>
+              <p class="muted" style="font-size:12px;margin:2px 0 0">Envía un correo a los suscriptores activos con el enlace directo a la obra seleccionada.</p>
+            </div>
+            <div class="promo-notify-controls">
+              <select id="promos-notify-artwork" class="toolbar-input" style="min-width:220px"></select>
+              <button type="button" id="promos-notify-send-btn" class="btn btn-gold btn-sm">Enviar aviso</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Correo</th>
+                  <th>Nombre</th>
+                  <th>Origen</th>
+                  <th>Estado</th>
+                  <th>Fecha</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="manage-promos-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Configuración -->
+        <div class="manage-pane" id="manage-pane-settings">
+          <form id="settings-form" class="settings-form">
+            <div class="field">
+              <label for="set-name">Nombre de la galería</label>
+              <input id="set-name" type="text" required>
+            </div>
+            <div class="field">
+              <label for="set-tagline">Subtítulo / lema</label>
+              <input id="set-tagline" type="text">
+            </div>
+            <input id="set-shipping" type="hidden" value="0">
+            <div class="field">
+              <label for="set-email">Correo de contacto</label>
+              <input id="set-email" type="email">
+            </div>
+            <label class="toggle-row">
+              <input id="set-require-login" type="checkbox">
+              <span><strong>Acceso privado obligatorio</strong> — requerir inicio de sesión para ver la galería virtual y el catálogo.</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-require-email-otp" type="checkbox">
+              <span><strong>Verificación de correo con código</strong> — exigir código de 6 dígitos al crear cuentas nuevas (requiere SMTP o Resend en <code>.env</code>).</span>
+            </label>
+
+            <hr class="settings-divider">
+            <h3 class="settings-subtitle">Perfil del Dueño / Director (Portada)</h3>
+
+            <div class="artist-upload-row">
+              <div class="artist-upload-preview">
+                <img id="set-artist-photo-preview" class="hidden" src="" alt="Vista previa del artista">
+                <div id="set-artist-photo-empty" class="artist-upload-empty">G</div>
+              </div>
+              <div class="field" style="margin:0;flex:1">
+                <label for="set-artist-photo-input">Fotografía del artista (JPG, PNG o WebP)</label>
+                <input id="set-artist-photo-input" type="file" accept=".jpg,.jpeg,.png,.webp">
+                <button type="button" id="upload-artist-photo-btn" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px">Subir fotografía</button>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="set-artist-name">Nombre del dueño / director</label>
+                <input id="set-artist-name" type="text">
+              </div>
+              <div class="field">
+                <label for="set-artist-location">Ubicación</label>
+                <input id="set-artist-location" type="text" placeholder="ej. Veracruz, México">
+              </div>
+            </div>
+            <div class="field">
+              <label for="set-artist-subtitle">Especialidad / subtítulo</label>
+              <input id="set-artist-subtitle" type="text" placeholder="Artista plástico · Óleo, acrílico y técnica mixta">
+            </div>
+            <div class="field">
+              <label for="set-artist-quote">Frase o cita destacada</label>
+              <input id="set-artist-quote" type="text">
+            </div>
+            <div class="field">
+              <label for="set-artist-bio">Biografía / presentación</label>
+              <textarea id="set-artist-bio" rows="4"></textarea>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-social-facebook">Facebook (URL completa)</label>
+                <input id="set-social-facebook" type="url" placeholder="https://www.facebook.com/...">
+              </div>
+              <div class="field">
+                <label for="set-social-tiktok">TikTok (URL completa)</label>
+                <input id="set-social-tiktok" type="url" placeholder="https://www.tiktok.com/@...">
+              </div>
+              <div class="field">
+                <label for="set-social-youtube">YouTube (URL completa)</label>
+                <input id="set-social-youtube" type="url" placeholder="https://www.youtube.com/@...">
+              </div>
+            </div>
+
+            <hr class="settings-divider">
+            <h3 class="settings-subtitle">Dirección de Origen (Remitente Envia.com)</h3>
+            <p class="muted" style="font-size:12px;margin:-8px 0 14px">Desde esta dirección se cotizan los envíos y se generan las guías PDF prepagadas.</p>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-name">Nombre / Galería remitente</label>
+                <input id="set-origin-name" type="text" placeholder="Galería Galán">
+              </div>
+              <div class="field">
+                <label for="set-origin-phone">Teléfono de contacto (10 dígitos)</label>
+                <input id="set-origin-phone" type="tel" placeholder="2290000000">
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-cp">Código Postal de origen</label>
+                <input id="set-origin-cp" type="text" inputmode="numeric" maxlength="5" placeholder="ej. 91700">
+              </div>
+              <div class="field">
+                <label for="set-origin-district">Colonia</label>
+                <input id="set-origin-district" type="text" placeholder="Centro">
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-street">Calle</label>
+                <input id="set-origin-street" type="text" placeholder="Av. Independencia">
+              </div>
+              <div class="field">
+                <label for="set-origin-number">Número exterior</label>
+                <input id="set-origin-number" type="text" placeholder="100">
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-origin-city">Ciudad / Municipio</label>
+                <input id="set-origin-city" type="text" placeholder="Veracruz">
+              </div>
+              <div class="field">
+                <label for="set-origin-state">Estado (2 letras, ej. VE, CX, NL)</label>
+                <input id="set-origin-state" type="text" maxlength="4" placeholder="VE">
+              </div>
+            </div>
+            <label class="toggle-row">
+              <input id="set-shipping-insured-default" type="checkbox">
+              <span><strong>Seguro de envío activo por defecto</strong> — incluir cobertura por el valor declarado de cada obra al cotizar en Envia.com.</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-auto-generate-label" type="checkbox">
+              <span><strong>Generar guía PDF automáticamente al confirmar Mercado Pago</strong> — se descuenta de tu saldo en Envia.com al aprobarse el pago. Si el pedido se cancela antes del escaneo, la guía se anula automáticamente.</span>
+            </label>
+
+            <hr class="settings-divider">
+            <h3 class="settings-subtitle">Comisión de Mercado Pago</h3>
+            <p class="muted" style="font-size:12px;margin:-8px 0 14px">Se suma automáticamente al precio público de cada obra y al envío cotizado para que recibas íntegro tu precio neto (fórmula exacta con porcentaje + cuota fija + IVA sobre la comisión).</p>
+            <label class="toggle-row">
+              <input id="set-mp-fee-enabled" type="checkbox">
+              <span><strong>Incluir comisión de Mercado Pago en el precio final</strong> (obras y envíos).</span>
+            </label>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-mp-fee-pct">Porcentaje base (%)</label>
+                <input id="set-mp-fee-pct" type="number" step="0.01" min="0" max="30" placeholder="3.49">
+              </div>
+              <div class="field">
+                <label for="set-mp-fee-fixed">Cuota fija (MXN)</label>
+                <input id="set-mp-fee-fixed" type="number" step="0.01" min="0" max="500" placeholder="4.00">
+              </div>
+              <div class="field">
+                <label for="set-mp-fee-iva">IVA sobre comisión (%)</label>
+                <input id="set-mp-fee-iva" type="number" step="0.1" min="0" max="30" placeholder="16">
+              </div>
+            </div>
+
+            <hr class="settings-divider">
+            <h3 class="settings-subtitle">Píxeles de Publicidad (Meta y TikTok)</h3>
+            <p class="muted" style="font-size:12px;margin:-8px 0 14px">Aunque todavía no inviertas en anuncios, los píxeles aprenden qué obras ven tus visitantes para crear campañas de retargeting cuando decidas activarlos.</p>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-meta-pixel">Meta Pixel ID (solo números, opcional)</label>
+                <input id="set-meta-pixel" type="text" inputmode="numeric" maxlength="25" placeholder="ej. 123456789012345">
+              </div>
+              <div class="field">
+                <label for="set-tiktok-pixel">TikTok Pixel ID (alfanumérico, opcional)</label>
+                <input id="set-tiktok-pixel" type="text" maxlength="40" placeholder="ej. C8A1B2C3D4E5F6G7H8I9">
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-gold">Guardar configuración</button>
+          </form>
+        </div>
+
+        <!-- Tab: Usuarios (solo Admin) -->
+        <div class="manage-pane" id="manage-pane-users">
+          <div class="pane-toolbar">
+            <p class="muted">Solo el <strong>Administrador</strong> puede gestionar cuentas, roles y restablecer contraseñas.</p>
+            <button id="new-user-btn" class="btn btn-gold">+ Crear usuario</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Usuario</th>
+                  <th>Correo</th>
+                  <th>Rol</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="manage-users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>

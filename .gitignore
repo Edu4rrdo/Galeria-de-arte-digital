@@ -4,7 +4,7 @@
 !.env.example
 
 # Base de datos local y archivos subidos
-data/
+/data/
 *.db
 *.db-journal
 *.db-wal

@@ -1,0 +1,77 @@
+{# Modal de inspección detallada de obra con zoom y vista a escala real "Ver en ambiente". #}
+  <!-- Modal: Detalle de Obra + Ver en Ambiente -->
+  <div id="artwork-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-art-title">
+    <div class="modal-backdrop" data-close-modal="artwork-modal"></div>
+    <div class="modal-panel modal-wide">
+      <button class="modal-close" data-close-modal="artwork-modal" aria-label="Cerrar">&times;</button>
+      <div class="art-detail-grid">
+        <div class="art-detail-visual">
+          <div class="visual-mode-tabs">
+            <button class="mode-tab active" data-visual-mode="original">Obra original</button>
+            <button class="mode-tab" data-visual-mode="room">Ver en ambiente</button>
+          </div>
+          <div id="detail-view-original" class="detail-original-wrap">
+            <button type="button" class="modal-art-nav prev" id="modal-art-prev" aria-label="Obra anterior">‹</button>
+            <div class="zoom-stage" id="modal-zoom-stage" title="Toca la obra para acercar">
+              <img id="modal-art-img" src="" alt="">
+            </div>
+            <button type="button" class="modal-art-nav next" id="modal-art-next" aria-label="Siguiente obra">›</button>
+            <div class="zoom-toolbar" aria-label="Controles de zoom">
+              <button type="button" class="zoom-btn" id="zoom-out-btn" aria-label="Alejar">−</button>
+              <span class="zoom-level" id="zoom-level-label">100%</span>
+              <button type="button" class="zoom-btn" id="zoom-in-btn" aria-label="Acercar">+</button>
+              <button type="button" class="zoom-btn" id="zoom-fullscreen-btn" title="Ver en pantalla completa" aria-label="Pantalla completa">⛶</button>
+            </div>
+          </div>
+          <p class="zoom-hint" id="modal-zoom-hint">Toca la imagen para acercar y mueve el cursor o desliza para explorar el detalle.</p>
+          <div id="detail-view-room" class="detail-room-wrap hidden">
+            <div class="room-scene" id="room-scene">
+              <button type="button" class="modal-art-nav prev" id="modal-room-prev" aria-label="Obra anterior">‹</button>
+              <picture class="room-bg-picture">
+                <source srcset="/static/room-bg.webp?v=1" type="image/webp">
+                <img class="room-bg-img" src="/static/room-bg.jpg?v=1" alt="Sala contemporánea de referencia (sofá 2.20 m)" loading="lazy" decoding="async">
+              </picture>
+              <div class="room-art-hang" id="room-art-hang">
+                <img id="modal-room-img" src="" alt="">
+                <span class="room-dim-tag room-dim-w hidden" id="room-dim-w"></span>
+                <span class="room-dim-tag room-dim-h hidden" id="room-dim-h"></span>
+              </div>
+              <button type="button" class="modal-art-nav next" id="modal-room-next" aria-label="Siguiente obra">›</button>
+              <div class="room-scale-pill" id="room-scale-pill">Sofá de ref. 2.20 m</div>
+            </div>
+            <p class="mockup-caption" id="room-scale-caption">Escala real aproximada en sala (sofá de referencia: 2.20 m).</p>
+          </div>
+        </div>
+        <div class="art-detail-info">
+          <div class="plaque-top">
+            <span id="modal-art-category" class="plaque-category"></span>
+            <span id="modal-art-status" class="status-badge"></span>
+          </div>
+          <h2 id="modal-art-title"></h2>
+          <p id="modal-art-artist" class="detail-artist"></p>
+          <p id="modal-art-desc" class="detail-desc"></p>
+
+          <dl class="specs-list">
+            <div><dt>Dimensiones</dt><dd id="modal-art-dimensions"></dd></div>
+            <div><dt>Técnica</dt><dd id="modal-art-technique"></dd></div>
+            <div id="modal-art-year-row" class="hidden"><dt>Año de creación</dt><dd id="modal-art-year"></dd></div>
+            <div><dt>Autenticidad</dt><dd>Certificado firmado incluido</dd></div>
+            <div><dt>Envío</dt><dd id="modal-art-shipping">Empaque asegurado</dd></div>
+          </dl>
+
+          <div class="detail-price-block">
+            <span class="price-label">Precio de colección</span>
+            <span id="modal-art-price" class="detail-price"></span>
+          </div>
+
+          <div class="detail-actions">
+            <button id="modal-art-add-btn" class="btn btn-gold btn-full">Agregar al carrito</button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <button id="modal-art-fav-btn" class="btn btn-outline">Guardar favorito</button>
+              <button id="modal-art-share-btn" class="btn btn-outline">Copiar enlace</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>

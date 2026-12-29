@@ -1,0 +1,78 @@
+/* Capa Base: variables de diseño (:root), reset tipográfico y utilidades globales (.hidden, .muted, .eyebrow). */
+
+:root {
+  color-scheme: dark;
+  --bg: #0d0c0b;
+  --surface: #161412;
+  --surface-elevated: #1e1b18;
+  --surface-soft: #25211d;
+  --border: rgba(201, 166, 107, 0.2);
+  --border-subtle: rgba(244, 239, 230, 0.09);
+  --gold: #c9a66b;
+  --gold-bright: #dfc088;
+  --gold-dim: rgba(201, 166, 107, 0.14);
+  --ivory: #f4efe6;
+  --muted: #a69d8e;
+  --danger: #d96b6b;
+  --ok: #68b588;
+  --warn: #d8a856;
+  --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --radius: 10px;
+  --radius-lg: 16px;
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ivory);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin: 0 0 8px;
+  font-weight: 500;
+}
+

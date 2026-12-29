@@ -1,0 +1,49 @@
+{# Modal exclusivo de administrador para crear o editar cuentas de usuario y asignar roles. #}
+  <!-- Modal: Crear / Editar Usuario (Admin) -->
+  <div id="user-form-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="user-form-modal"></div>
+    <div class="modal-panel">
+      <button class="modal-close" data-close-modal="user-form-modal" aria-label="Cerrar">&times;</button>
+      <h3 id="user-form-heading">Nuevo usuario</h3>
+      <form id="user-form" class="modal-form">
+        <input type="hidden" id="uf-id">
+        <div class="field">
+          <label for="uf-name">Nombre completo</label>
+          <input id="uf-name" type="text" required>
+        </div>
+        <div class="field-row" id="uf-ident-row">
+          <div class="field">
+            <label for="uf-username">Usuario</label>
+            <input id="uf-username" type="text" required>
+          </div>
+          <div class="field">
+            <label for="uf-email">Correo electrónico</label>
+            <input id="uf-email" type="email" required>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="uf-role">Rol</label>
+            <select id="uf-role">
+              <option value="cliente">Coleccionista (cliente)</option>
+              <option value="owner">Dueño de la Galería</option>
+              <option value="admin">Administrador</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="uf-password" id="uf-password-label">Contraseña (mín. 8 caracteres)</label>
+            <input id="uf-password" type="password" minlength="8" placeholder="••••••••">
+          </div>
+        </div>
+        <label class="toggle-row" id="uf-active-row">
+          <input id="uf-active" type="checkbox" checked>
+          <span>Cuenta activa</span>
+        </label>
+        <div id="uf-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="user-form-modal">Cancelar</button>
+          <button type="submit" class="btn btn-gold">Guardar usuario</button>
+        </div>
+      </form>
+    </div>
+  </div>

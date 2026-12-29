@@ -1,0 +1,182 @@
+{# Superposición de acceso de coleccionista: inicio de sesión, registro verificado, recuperación y 2FA TOTP. #}
+  <!-- Pantalla de Acceso Privado (Login Gate) -->
+  <section id="auth-gate" class="auth-gate hidden" aria-label="Acceso privado a la galería">
+    <div class="auth-backdrop"></div>
+    <div class="auth-spotlight"></div>
+    <div class="auth-card">
+      <button type="button" id="auth-close-btn" class="modal-close auth-close-btn hidden" aria-label="Cerrar">&times;</button>
+      <button id="auth-back-btn" class="auth-back-btn hidden" type="button">← Volver a la galería</button>
+      <div class="auth-brand">
+        <img class="auth-brand-logo" src="/static/logo-mark.png?v=1" alt="Galería Galán" width="68" height="68">
+        <p class="eyebrow" id="auth-eyebrow">COLECCIÓN DE ARTE</p>
+        <h1 id="auth-gallery-name">Galería Galán</h1>
+        <p id="auth-gallery-tagline" class="auth-tagline">Galería Virtual &amp; Colección Privada</p>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button class="auth-tab active" data-auth-tab="login" role="tab" aria-selected="true">Iniciar Sesión</button>
+        <button class="auth-tab" data-auth-tab="register" role="tab" aria-selected="false">Crear Cuenta</button>
+      </div>
+
+      <form id="login-form" class="auth-form" autocomplete="on">
+        <div class="field">
+          <label for="login-identifier">Usuario o correo electrónico</label>
+          <input id="login-identifier" name="identifier" type="text" placeholder="tu_usuario o correo@ejemplo.com" required>
+        </div>
+        <div class="field">
+          <label for="login-password">Contraseña</label>
+          <input id="login-password" name="password" type="password" placeholder="••••••••" required>
+        </div>
+        <div id="login-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" class="btn btn-gold btn-full">Entrar a la galería</button>
+        <button type="button" id="forgot-open-btn" class="auth-link-btn">¿Olvidaste tu contraseña?</button>
+      </form>
+
+      <form id="forgot-request-form" class="auth-form hidden" autocomplete="on">
+        <p class="otp-intro">
+          Ingresa tu usuario o correo electrónico y te enviaremos un código de 6 dígitos para crear una nueva contraseña.
+        </p>
+        <div class="field">
+          <label for="forgot-identifier">Usuario o correo registrado</label>
+          <input id="forgot-identifier" type="text" placeholder="tu_usuario o correo@ejemplo.com" required>
+        </div>
+        <div id="forgot-req-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="forgot-req-btn" class="btn btn-gold btn-full">Enviar código de recuperación</button>
+        <div class="otp-actions" style="justify-content:center">
+          <button type="button" id="forgot-back-login-btn" class="btn btn-ghost btn-sm">← Volver a iniciar sesión</button>
+        </div>
+      </form>
+
+      <form id="forgot-confirm-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          Si existe una cuenta para <strong id="forgot-id-display"></strong>, enviamos un código de 6 dígitos a su correo registrado.
+        </p>
+        <div class="field">
+          <label for="forgot-code">Código de 6 dígitos</label>
+          <input id="forgot-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div class="field">
+          <label for="forgot-new-password">Nueva contraseña (mín. 8 caracteres)</label>
+          <input id="forgot-new-password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
+        </div>
+        <div class="field">
+          <label for="forgot-confirm-password">Confirmar nueva contraseña</label>
+          <input id="forgot-confirm-password" type="password" minlength="8" placeholder="Repite la contraseña" required>
+        </div>
+        <div id="forgot-confirm-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="forgot-confirm-btn" class="btn btn-gold btn-full">Restablecer contraseña</button>
+        <div class="otp-actions">
+          <button type="button" id="forgot-resend-btn" class="btn btn-ghost btn-sm">Reenviar código</button>
+          <button type="button" id="forgot-change-id-btn" class="btn btn-ghost btn-sm">Cambiar correo</button>
+        </div>
+      </form>
+
+      <form id="register-form" class="auth-form hidden" autocomplete="on">
+        <div class="field">
+          <label for="reg-name">Nombre completo</label>
+          <input id="reg-name" name="full_name" type="text" placeholder="Tu nombre y apellido" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="reg-username">Usuario</label>
+            <input id="reg-username" name="username" type="text" placeholder="ej. coleccionista1" required>
+          </div>
+          <div class="field">
+            <label for="reg-email">Correo</label>
+            <input id="reg-email" name="email" type="email" placeholder="correo@ejemplo.com" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="reg-password">Contraseña (mín. 8 caracteres)</label>
+          <input id="reg-password" name="password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required>
+        </div>
+        <div class="legal-checks">
+          <label class="check-line">
+            <input id="reg-accept-terms" type="checkbox" required>
+            <span>Acepto los <button type="button" id="open-terms-btn" class="inline-link-btn">Términos y Condiciones y Aviso de Privacidad</button> <strong class="req-star">*</strong></span>
+          </label>
+          <label class="check-line">
+            <input id="reg-marketing-optin" type="checkbox" checked>
+            <span>Quiero recibir correos de promociones y nuevas obras (opcional)</span>
+          </label>
+        </div>
+        <div id="register-error" class="form-error hidden" role="alert"></div>
+        <p id="reg-email-note" class="otp-info-note hidden"></p>
+        <button type="submit" id="register-submit-btn" class="btn btn-gold btn-full">Enviar código de verificación</button>
+      </form>
+
+      <form id="verify-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          Enviamos un código de 6 dígitos a <strong id="verify-email-display"></strong>. Ingresa el código para activar tu cuenta.
+        </p>
+        <div class="field">
+          <label for="verify-code">Código de verificación</label>
+          <input id="verify-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div id="verify-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="verify-submit-btn" class="btn btn-gold btn-full">Verificar y crear cuenta</button>
+        <div class="otp-actions">
+          <button type="button" id="verify-resend-btn" class="btn btn-ghost btn-sm">Reenviar código</button>
+          <button type="button" id="verify-change-btn" class="btn btn-ghost btn-sm">Cambiar correo</button>
+        </div>
+      </form>
+
+      <!-- 2FA TOTP: Verificar código al iniciar sesión -->
+      <form id="totp-verify-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          Ingresa el código de 6 dígitos de tu app <strong>Authenticator</strong> (o un código de respaldo de 8 caracteres) para <strong id="totp-verify-label"></strong>.
+        </p>
+        <div class="field">
+          <label for="totp-verify-code">Código 2FA o de respaldo</label>
+          <input id="totp-verify-code" class="otp-input totp-code-input" type="text" maxlength="12" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div id="totp-verify-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="totp-verify-btn" class="btn btn-gold btn-full">Verificar y entrar</button>
+        <div class="otp-actions" style="justify-content:center">
+          <button type="button" id="totp-verify-back-btn" class="btn btn-ghost btn-sm">← Volver a iniciar sesión</button>
+        </div>
+      </form>
+
+      <!-- 2FA TOTP: Configuración inicial obligatoria (Admin / Dueño) -->
+      <form id="totp-setup-form" class="auth-form hidden" autocomplete="off">
+        <p class="otp-intro">
+          La verificación en 2 pasos es <strong>obligatoria</strong> para tu cuenta (<strong id="totp-setup-label"></strong>). Escanea este código QR con Google Authenticator, Microsoft Authenticator o Authy.
+        </p>
+        <div class="totp-qr-wrap">
+          <img id="totp-setup-qr" src="" alt="Código QR para configurar 2FA">
+        </div>
+        <div class="totp-secret-box">
+          <span class="muted" style="font-size:11px;display:block;margin-bottom:3px">Clave manual (si no puedes escanear):</span>
+          <div class="totp-secret-row">
+            <code id="totp-setup-secret"></code>
+            <button type="button" id="totp-copy-secret-btn" class="btn btn-outline btn-sm">Copiar</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="totp-setup-code">Código de 6 dígitos que muestra tu app</label>
+          <input id="totp-setup-code" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        </div>
+        <div id="totp-setup-error" class="form-error hidden" role="alert"></div>
+        <button type="submit" id="totp-setup-btn" class="btn btn-gold btn-full">Activar 2FA y entrar</button>
+        <div class="otp-actions" style="justify-content:center">
+          <button type="button" id="totp-setup-back-btn" class="btn btn-ghost btn-sm">← Cancelar</button>
+        </div>
+      </form>
+
+      <!-- 2FA TOTP: Mostrar códigos de respaldo (una sola vez) -->
+      <div id="totp-recovery-panel" class="auth-form hidden">
+        <p class="otp-intro">
+          <strong>Guarda estos 8 códigos de respaldo en un lugar seguro.</strong> Cada uno sirve una sola vez si pierdes acceso a tu celular. No se volverán a mostrar.
+        </p>
+        <div id="totp-recovery-grid" class="recovery-codes-grid"></div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
+          <button type="button" id="totp-copy-recovery-btn" class="btn btn-outline btn-full">Copiar códigos</button>
+          <button type="button" id="totp-recovery-done-btn" class="btn btn-gold btn-full">Ya los guardé, continuar</button>
+        </div>
+      </div>
+
+      <p class="auth-footer-note">
+        Puedes recorrer la galería libremente. Para comprar obras o guardar favoritos inicia sesión o verifica tu correo.
+      </p>
+    </div>
+  </section>

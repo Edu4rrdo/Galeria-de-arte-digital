@@ -8,9 +8,9 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from werkzeug.security import generate_password_hash
 
-from catalog_seed import ARTIST_DEFAULT, CATEGORIES, INITIAL_ARTWORKS
+from backend.data.catalog_seed import ARTIST_DEFAULT, CATEGORIES, INITIAL_ARTWORKS
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "gallery.db")
 TRASH_RETENTION_DAYS = 30
