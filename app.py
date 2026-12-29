@@ -338,6 +338,19 @@ def _clean_tiktok_pixel_id(raw: str) -> str:
     return val
 
 
+def _clean_creation_year(raw: str) -> str:
+    val = re.sub(r"\s+", " ", str(raw or "")).strip()
+    if not val:
+        return ""
+    if len(val) > 16 or not re.match(
+        r"^(?:c\.\s*)?\d{4}(?:\s*[–\-/]\s*\d{2,4})?$", val, re.IGNORECASE
+    ):
+        raise ValueError(
+            "El año de creación debe ser válido (ej. 2025, 2023–2024 o c. 2021)."
+        )
+    return val
+
+
 def _get_pixel_ids(settings: dict) -> tuple[str, str]:
     raw_meta = str(settings.get("meta_pixel_id") or "").strip()
     raw_tt = str(settings.get("tiktok_pixel_id") or "").strip()
@@ -564,6 +577,7 @@ def _serialize_artwork(
         "dimensions": row["dimensions"],
         "category": row["category"],
         "technique": row["technique"],
+        "creation_year": (row["creation_year"] or "") if "creation_year" in keys else "",
         "description": row["description"],
         "price_mxn": final_price,
         "status": row["status"],
@@ -1271,8 +1285,8 @@ def artwork_page(slug: str):
         art = None
         if not require_login or _current_user(conn) is not None:
             art = conn.execute(
-                "SELECT slug, title, artist, dimensions, technique, category, description, price_mxn, status "
-                "FROM artworks WHERE slug = ? AND deleted_at = ''",
+                "SELECT slug, title, artist, dimensions, technique, creation_year, category, "
+                "description, price_mxn, status FROM artworks WHERE slug = ? AND deleted_at = ''",
                 (slug,),
             ).fetchone()
         base_url = _resolve_app_base_url()
@@ -1284,9 +1298,11 @@ def artwork_page(slug: str):
 
     gallery_name = settings.get("gallery_name", "Galería Galán")
     artist_name = art["artist"] or settings.get("artist_name", ARTIST_DEFAULT)
+    art_year = (art["creation_year"] or "").strip()
+    year_suffix = f", {art_year}" if art_year else ""
     art_desc = (
-        f"Cuadro original '{art['title']}' ({art['dimensions']}, {art['technique']}) por {artist_name}. "
-        f"{art['description']} Envío asegurado en México."
+        f"Cuadro original '{art['title']}' ({art['dimensions']}, {art['technique']}{year_suffix}) "
+        f"por {artist_name}. {art['description']} Envío asegurado en México."
     )[:240]
     art_url = f"{base_url}/obra/{art['slug']}"
     art_img = f"{base_url}/media/og-obra/{art['slug']}"
@@ -1314,6 +1330,8 @@ def artwork_page(slug: str):
             "name": gallery_name,
         },
     }
+    if art_year:
+        jsonld["dateCreated"] = art_year
     if art["status"] != "exhibicion":
         jsonld["offers"] = {
             "@type": "Offer",
@@ -4344,6 +4362,11 @@ def create_artwork():
     status = str(data.get("status", "disponible")).strip()
     featured = 1 if _parse_bool(data.get("featured", False)) else 0
 
+    try:
+        creation_year = _clean_creation_year(data.get("creation_year", ""))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
     if not title or not dimensions or not technique:
         return jsonify({"error": "Título, dimensiones y técnica son obligatorios."}), 400
     if status not in VALID_ARTWORK_STATUSES:
@@ -4389,11 +4412,11 @@ def create_artwork():
         cur = conn.execute(
             """
             INSERT INTO artworks (
-                slug, title, artist, dimensions, category, technique, description,
+                slug, title, artist, dimensions, category, technique, creation_year, description,
                 price_mxn, status, featured, image_source, image_filename,
                 display_order, vip_until, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploads', ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploads', ?, ?, ?, ?, ?)
             """,
             (
                 slug,
@@ -4402,6 +4425,7 @@ def create_artwork():
                 dimensions,
                 cat_name,
                 technique,
+                creation_year,
                 description,
                 price_mxn,
                 status,
@@ -4454,6 +4478,13 @@ def update_artwork(artwork_id: int):
             if "featured" in data
             else existing["featured"]
         )
+        try:
+            if "creation_year" in data:
+                creation_year = _clean_creation_year(data.get("creation_year", ""))
+            else:
+                creation_year = existing["creation_year"] or ""
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
 
         if not title or not dimensions or not technique:
             return jsonify({"error": "Título, dimensiones y técnica son obligatorios."}), 400
@@ -4499,7 +4530,7 @@ def update_artwork(artwork_id: int):
             """
             UPDATE artworks
                SET title = ?, artist = ?, dimensions = ?, category = ?, technique = ?,
-                   description = ?, price_mxn = ?, status = ?, featured = ?,
+                   creation_year = ?, description = ?, price_mxn = ?, status = ?, featured = ?,
                    image_source = ?, image_filename = ?, vip_until = '', updated_at = ?
              WHERE id = ?
             """,
@@ -4509,6 +4540,7 @@ def update_artwork(artwork_id: int):
                 dimensions,
                 cat_name,
                 technique,
+                creation_year,
                 description,
                 price_mxn,
                 status,

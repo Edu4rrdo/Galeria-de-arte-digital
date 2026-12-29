@@ -340,6 +340,7 @@ def _draw_spec_grid(
     total_w = PAGE_W - 100
     col_w = total_w / 2
 
+    creation_year = str(artwork.get("creation_year") or "").strip() or "—"
     rows: list[tuple[tuple[str, str], tuple[str, str]]] = [
         (
             ("ARTISTA / AUTOR", artwork.get("artist") or "Humberto Batista Galán"),
@@ -347,11 +348,11 @@ def _draw_spec_grid(
         ),
         (
             ("TÉCNICA", artwork.get("technique") or "—"),
-            ("CATEGORÍA / SALA", artwork.get("category") or "—"),
+            ("AÑO DE CREACIÓN", creation_year),
         ),
         (
+            ("CATEGORÍA / SALA", artwork.get("category") or "—"),
             ("EDICIÓN", "Pieza única original (1/1)"),
-            ("FOLIO DE REGISTRO", folio),
         ),
     ]
     if order_context:
@@ -446,6 +447,7 @@ def build_artwork_certificate_pdf(
     artist = _pdf_safe(artwork.get("artist") or director_name)
     title = _pdf_safe(artwork.get("title") or "Obra sin título")
     folio = _pdf_safe(artwork.get("certificate_folio") or "GAL-COA-SIN-FOLIO")
+    creation_year = _pdf_safe(str(artwork.get("creation_year") or "").strip())
 
     same_person = bool(artist) and (
         _normalize_person_name(artist) == _normalize_person_name(director_name)
@@ -484,7 +486,8 @@ def build_artwork_certificate_pdf(
 
     c.setFillColor(COLOR_MUTED)
     c.setFont("Times-Italic", 11)
-    c.drawCentredString(PAGE_W / 2, title_y + 2, f"Obra original de {artist}")
+    subtitle_line = f"Obra original de {artist}" + (f" · {creation_year}" if creation_year else "")
+    c.drawCentredString(PAGE_W / 2, title_y + 2, subtitle_line)
 
     # Pequeño ornamento bajo subtítulo
     orn_y = title_y - 7

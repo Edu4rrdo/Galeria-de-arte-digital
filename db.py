@@ -271,6 +271,13 @@ def _migrate_artworks_deleted_at(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_artworks_deleted_at ON artworks (deleted_at)")
 
 
+def _migrate_artworks_creation_year(conn: sqlite3.Connection) -> None:
+    """Agrega la columna creation_year de forma idempotente en bases existentes."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(artworks)").fetchall()}
+    if "creation_year" not in existing:
+        conn.execute("ALTER TABLE artworks ADD COLUMN creation_year TEXT NOT NULL DEFAULT ''")
+
+
 def purge_expired_artworks(
     conn: sqlite3.Connection,
     uploads_dir: str | None = None,
@@ -327,6 +334,7 @@ def _migrate_artworks_status_check(conn: sqlite3.Connection) -> None:
                 dimensions TEXT NOT NULL,
                 category TEXT NOT NULL,
                 technique TEXT NOT NULL,
+                creation_year TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL,
                 price_mxn REAL NOT NULL,
                 status TEXT NOT NULL DEFAULT 'disponible'
@@ -526,6 +534,7 @@ def init_db() -> None:
                 dimensions TEXT NOT NULL,
                 category TEXT NOT NULL,
                 technique TEXT NOT NULL,
+                creation_year TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL,
                 price_mxn REAL NOT NULL,
                 status TEXT NOT NULL DEFAULT 'disponible'
@@ -677,6 +686,7 @@ def init_db() -> None:
         _migrate_artworks_slug(conn)
         _migrate_artworks_certificate_folio(conn)
         _migrate_artworks_deleted_at(conn)
+        _migrate_artworks_creation_year(conn)
         _migrate_artworks_vip_until(conn)
 
         for key, value in DEFAULT_SETTINGS.items():

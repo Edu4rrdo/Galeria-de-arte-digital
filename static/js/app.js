@@ -821,7 +821,13 @@
     statusEl.textContent = statusLabel(art.status);
     document.getElementById("exhibit-category").textContent = art.category;
     document.getElementById("exhibit-title").textContent = art.title;
-    document.getElementById("exhibit-meta").textContent = `${art.dimensions} · ${art.technique}`;
+    document.getElementById("exhibit-meta").textContent = [
+      art.dimensions,
+      art.technique,
+      art.creation_year,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     document.getElementById("exhibit-desc").textContent = art.description;
     document.getElementById("exhibit-price").textContent =
       art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
@@ -947,7 +953,7 @@
           <div class="art-card-body">
             <p class="art-card-cat">${esc(art.category)}</p>
             <h3 class="art-card-title" data-open-art="${art.id}">${esc(art.title)}</h3>
-            <p class="art-card-meta">${esc(art.dimensions)} · ${esc(art.technique)}</p>
+            <p class="art-card-meta">${esc(art.dimensions)} · ${esc(art.technique)}${art.creation_year ? ` · ${esc(art.creation_year)}` : ""}</p>
             <div class="art-card-footer">
               <span class="art-card-price">${priceDisplay}</span>
               <button class="btn ${art.status === "disponible" ? "btn-gold" : "btn-ghost"} btn-sm"
@@ -1163,6 +1169,11 @@
     document.getElementById("modal-art-desc").textContent = art.description;
     document.getElementById("modal-art-dimensions").textContent = art.dimensions;
     document.getElementById("modal-art-technique").textContent = art.technique;
+    const yearRow = document.getElementById("modal-art-year-row");
+    const yearVal = document.getElementById("modal-art-year");
+    const artYear = (art.creation_year || "").trim();
+    if (yearVal) yearVal.textContent = artYear;
+    if (yearRow) yearRow.classList.toggle("hidden", !artYear);
     document.getElementById("modal-art-shipping").textContent =
       art.status === "exhibicion"
         ? "No disponible para envío"
@@ -2495,7 +2506,7 @@
     const q = document.getElementById("manage-art-search").value.trim().toLowerCase();
     const list = state.artworks.filter((a) => {
       if (!q) return true;
-      return `${a.title} ${a.category} ${a.dimensions} ${a.status} ${a.certificate_folio || ""}`
+      return `${a.title} ${a.category} ${a.dimensions} ${a.status} ${a.creation_year || ""} ${a.certificate_folio || ""}`
         .toLowerCase()
         .includes(q);
     });
@@ -2509,7 +2520,7 @@
               <img class="table-thumb" src="${a.thumb_url}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="52" height="44">
               <div>
                 <strong>${esc(a.title)}</strong>
-                <div class="muted" style="font-size:11px">${esc(a.technique)}</div>
+                <div class="muted" style="font-size:11px">${esc(a.technique)}${a.creation_year ? ` · ${esc(a.creation_year)}` : ""}</div>
                 ${a.certificate_folio ? `<div class="muted" style="font-size:10.5px;font-family:monospace">Folio: ${esc(a.certificate_folio)}</div>` : ""}
               </div>
             </div>
@@ -2817,6 +2828,7 @@
     document.getElementById("af-status").value = art ? art.status : "disponible";
     document.getElementById("af-price").required = (art ? art.status : "disponible") !== "exhibicion";
     document.getElementById("af-technique").value = art ? art.technique : "Óleo sobre lienzo";
+    document.getElementById("af-year").value = art ? (art.creation_year || "") : "";
     document.getElementById("af-artist").value = art
       ? art.artist
       : (state.config.artist?.name || "Humberto Batista Galán");
@@ -2863,6 +2875,7 @@
     fd.append("category", finalCategory);
     fd.append("status", document.getElementById("af-status").value);
     fd.append("technique", document.getElementById("af-technique").value.trim());
+    fd.append("creation_year", document.getElementById("af-year").value.trim());
     fd.append("artist", document.getElementById("af-artist").value.trim());
     fd.append("description", document.getElementById("af-description").value.trim());
     fd.append("featured", document.getElementById("af-featured").checked ? "true" : "false");
