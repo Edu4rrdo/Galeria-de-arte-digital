@@ -284,7 +284,7 @@
     const name = state.config.gallery_name || "Galería Galán";
     const artistName = state.config.artist?.name || "Humberto Batista Galán";
     if (!(document.body.dataset.initialSlug || "").trim()) {
-      document.title = `${name} | Cuadros Originales y Pinturas al Óleo — ${artistName}`;
+      document.title = `${name} · Galán Arte | Cuadros Originales al Óleo`;
     }
     document.getElementById("auth-gallery-name").textContent = name;
     document.getElementById("auth-gallery-tagline").textContent = state.config.gallery_tagline || "";
@@ -324,7 +324,7 @@
 
     const footerBrand = document.getElementById("footer-brand");
     const footerArtist = document.getElementById("footer-artist");
-    if (footerBrand) footerBrand.textContent = state.config.gallery_name || "Galería Galán";
+    if (footerBrand) footerBrand.textContent = `${state.config.gallery_name || "Galería Galán"} · Galán Arte`;
     if (footerArtist) {
       footerArtist.textContent = `Colección curada por ${state.config.artist?.name || "Humberto Batista Galán"}`;
     }

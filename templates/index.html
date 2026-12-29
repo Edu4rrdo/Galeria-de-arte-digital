@@ -21,8 +21,12 @@
   <meta name="twitter:description" content="{{ seo_description }}">
   <meta name="twitter:image" content="{{ seo_og_image }}">
   {% if seo_jsonld %}<script type="application/ld+json">{{ seo_jsonld | tojson }}</script>{% endif %}
-  <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon.png?v=3">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="48x48" href="/static/favicon-48.png">
+  <link rel="icon" type="image/png" sizes="96x96" href="/static/favicon-96.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/favicon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/site.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -223,7 +227,7 @@
           <img class="brand-logo-img" src="/static/logo-mark.png?v=1" alt="Galería Galán" width="42" height="42">
           <span class="brand-text">
             <strong id="nav-gallery-name">Galería Galán</strong>
-            <small>Arte Original</small>
+            <small>Galán Arte · Arte Original</small>
           </span>
         </button>
       </div>
@@ -1057,7 +1061,7 @@
     <footer class="site-footer" aria-label="Pie de página">
       <div class="site-footer-inner">
         <div class="site-footer-brand">
-          <strong id="footer-brand">Galería Galán</strong>
+          <strong id="footer-brand">Galería Galán · Galán Arte</strong>
           <span class="muted" id="footer-artist">Colección curada por Humberto Batista Galán</span>
           <div class="footer-legal-links">
             <button type="button" id="footer-terms-btn" class="inline-link-btn">Términos y Condiciones</button>
@@ -1477,6 +1481,6 @@
   </div>
 
   <script src="/static/js/pixels.js?v=1"></script>
-  <script src="/static/js/app.js?v=33"></script>
+  <script src="/static/js/app.js?v=34"></script>
 </body>
 </html>

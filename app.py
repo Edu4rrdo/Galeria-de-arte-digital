@@ -1110,12 +1110,13 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
         if u and u.lower().startswith(("http://", "https://"))
     ]
     meta_desc = (
-        f"Compra cuadros originales pintados a mano por {artist_name} en {gallery_name}. "
-        f"Óleo, acrílico y técnica mixta desde Veracruz con certificado de autenticidad y envío asegurado a todo México."
+        f"{gallery_name} (Galán Arte) — Compra cuadros originales pintados a mano por {artist_name} en Veracruz. "
+        f"Óleo, acrílico y técnica mixta con certificado y envío asegurado a todo México."
     )
     keywords = (
-        f"{gallery_name}, {artist_name}, cuadros originales México, pinturas al óleo en venta, "
-        f"galería de arte virtual, comprar cuadros originales Veracruz, arte original certificado"
+        f"{gallery_name}, Galán Arte, Galan Arte, Galeria Galan, {artist_name}, "
+        f"cuadros originales México, pinturas al óleo en venta, galería de arte virtual, "
+        f"comprar cuadros originales Veracruz, arte original certificado"
     )
     rows = conn.execute(
         "SELECT slug, title, price_mxn, status FROM artworks "
@@ -1129,10 +1130,15 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
     gallery_node = {
         "@type": "ArtGallery",
         "name": gallery_name,
-        "alternateName": "Galán Arte",
+        "alternateName": ["Galán Arte", "Galan Arte"],
         "url": f"{base_url}/",
         "image": f"{base_url}/media/og-cover",
-        "logo": f"{base_url}/static/apple-touch-icon.png",
+        "logo": {
+            "@type": "ImageObject",
+            "url": f"{base_url}/static/favicon-512.png",
+            "width": 512,
+            "height": 512,
+        },
         "description": meta_desc,
         "priceRange": "$$",
         "founder": founder_node,
@@ -1154,7 +1160,7 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
             {
                 "@type": "WebSite",
                 "name": gallery_name,
-                "alternateName": "Galán Arte",
+                "alternateName": ["Galán Arte", "Galan Arte", "Galería Galán Arte"],
                 "url": f"{base_url}/",
                 "inLanguage": "es-MX",
             },
@@ -1175,7 +1181,7 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
     }
     meta_id, tt_id = _get_pixel_ids(settings)
     return {
-        "seo_title": f"{gallery_name} | Cuadros Originales y Pinturas al Óleo — {artist_name}",
+        "seo_title": f"{gallery_name} · Galán Arte | Cuadros Originales al Óleo",
         "seo_description": meta_desc,
         "seo_keywords": keywords,
         "seo_author": artist_name,
@@ -1235,6 +1241,15 @@ def terms_page():
     return Response(html_doc, mimetype="text/html; charset=utf-8")
 
 
+@app.route("/favicon.ico")
+def favicon_ico():
+    return send_file(
+        os.path.join(BASE_DIR, "static", "favicon.ico"),
+        mimetype="image/x-icon",
+        max_age=604800,
+    )
+
+
 @app.route("/")
 def index():
     conn = get_conn()
@@ -1277,7 +1292,7 @@ def artwork_page(slug: str):
     art_img = f"{base_url}/media/og-obra/{art['slug']}"
     keywords = (
         f"{art['title']}, {artist_name}, {art['category']}, {art['technique']}, "
-        f"cuadro original, {gallery_name}"
+        f"cuadro original, {gallery_name}, Galán Arte, Galan Arte"
     )
 
     jsonld = {
@@ -1315,7 +1330,7 @@ def artwork_page(slug: str):
     meta_id, tt_id = _get_pixel_ids(settings)
     return render_template(
         "index.html",
-        seo_title=f"{art['title']} — Cuadro Original de {artist_name} | {gallery_name}",
+        seo_title=f"{art['title']} — {gallery_name} · Galán Arte",
         seo_description=art_desc,
         seo_keywords=keywords,
         seo_author=artist_name,
