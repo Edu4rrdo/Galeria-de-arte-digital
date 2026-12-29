@@ -1,6 +1,10 @@
 /** Estado reactivo central de la aplicación, persistencia local del carrito y utilidades de formato/UI. */
 
-import { setModalZoom } from "./gallery.js";
+export const hooks = {
+  setModalZoom: null,
+  showAuthGate: null,
+  switchView: null,
+};
 
 export const MP_METHOD = "Mercado Pago (Tarjeta / SPEI / MSI / OXXO)";
 
@@ -158,5 +162,5 @@ export function openModal(id) {
 
 export function closeModal(id) {
   document.getElementById(id).classList.add("hidden");
-  if (id === "artwork-modal") setModalZoom(1);
+  if (id === "artwork-modal") hooks.setModalZoom?.(1);
 }

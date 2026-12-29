@@ -1,8 +1,7 @@
 /** Identidad visual, sala virtual museográfica, catálogo con filtros, favoritos, escala en sala y visor con zoom. */
 
-import { esc, fmtMXN, openModal, state, statusLabel, toast, updateCartBadge } from "./state.js";
+import { esc, fmtMXN, hooks, openModal, state, statusLabel, toast, updateCartBadge } from "./state.js";
 import { api } from "./api.js";
-import { showAuthGate } from "./main.js";
 
 export function applyBranding() {
   const name = state.config.gallery_name || "Galería Galán";
@@ -734,7 +733,7 @@ export function setDetailVisualMode(mode) {
 export async function toggleFavorite(artworkId) {
   if (!state.user) {
     toast("Inicia sesión para guardar obras favoritas.", "error");
-    showAuthGate();
+    hooks.showAuthGate();
     return;
   }
   try {

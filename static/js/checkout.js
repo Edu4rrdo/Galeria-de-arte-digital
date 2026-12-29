@@ -1,10 +1,9 @@
 /** Cotización de envíos Envia.com, checkout y retorno de Mercado Pago, historial de pedidos y reclamos 48h. */
 
-import { MP_METHOD, esc, fmtMXN, openModal, saveCart, state, toast } from "./state.js";
+import { MP_METHOD, esc, fmtMXN, hooks, openModal, saveCart, state, toast } from "./state.js";
 import { api } from "./api.js";
 import { loadArtworks } from "./gallery.js";
 import { getSelectedAddress, renderCart } from "./cart.js";
-import { showAuthGate, switchView } from "./main.js";
 
 export async function handleMercadoPagoReturn() {
   const params = new URLSearchParams(window.location.search);
@@ -49,7 +48,7 @@ export async function handleMercadoPagoReturn() {
   }
 
   if (state.user) {
-    switchView("orders");
+    hooks.switchView("orders");
   }
   return true;
 }
@@ -168,7 +167,7 @@ export async function submitCheckout(e) {
 
   if (!state.user) {
     state.postAuthAction = { type: "openCart" };
-    showAuthGate("login");
+    hooks.showAuthGate("login");
     toast("Inicia sesión o crea tu cuenta verificada para comprar.", "info");
     return;
   }

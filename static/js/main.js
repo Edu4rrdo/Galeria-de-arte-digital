@@ -1,7 +1,7 @@
 /** Punto de entrada ES6: autenticación, 2FA, Mi Cuenta, enrutador de vistas, eventos globales y arranque init(). */
 
 import "./pixels.js";
-import { closeModal, esc, isAdmin, isManager, openModal, state, toast, updateCartBadge } from "./state.js";
+import { closeModal, esc, hooks, isAdmin, isManager, openModal, state, toast, updateCartBadge } from "./state.js";
 import { api } from "./api.js";
 import { applyBranding, bindZoomStage, closeFullscreenZoom, fillCategorySelects, getRoomArtworks, loadArtworks, openArtworkDetail, openFullscreenZoom, renderArtistIntro, renderCatalog, renderRoomTabs, renderVirtualRoom, setDetailVisualMode, setLbZoom, setModalZoom, stepDetailModal, stepRoom, syncOpenDetailModalButtons, toggleFavorite } from "./gallery.js";
 import { addToCart, getSelectedAddress, loadAddresses, lookupAddressZip, openAddressForm, openCart, removeFromCart, renderAddressesView, renderCart, saveAddressForm } from "./cart.js";
@@ -1718,5 +1718,9 @@ export async function init() {
     showAuthGate();
   }
 }
+
+hooks.setModalZoom = setModalZoom;
+hooks.showAuthGate = showAuthGate;
+hooks.switchView = switchView;
 
 init();

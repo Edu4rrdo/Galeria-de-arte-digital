@@ -1,10 +1,9 @@
 /** Gestión del carrito de compras de página completa y libreta de direcciones de envío del coleccionista. */
 
-import { closeModal, esc, fmtMXN, openModal, saveCart, state, toast } from "./state.js";
+import { closeModal, esc, fmtMXN, hooks, openModal, saveCart, state, toast } from "./state.js";
 import { api } from "./api.js";
 import { renderCatalog, renderVirtualRoom, syncOpenDetailModalButtons } from "./gallery.js";
 import { quoteCheckoutShipping } from "./checkout.js";
-import { showAuthGate, switchView } from "./main.js";
 
 export function getSelectedAddress() {
   if (!state.addresses.length) return null;
@@ -167,7 +166,7 @@ export async function saveAddressForm(e) {
       }
     } else if (state.selectingAddressForCart) {
       state.selectingAddressForCart = false;
-      switchView("cart");
+      hooks.switchView("cart");
     } else {
       renderAddressesView();
     }
@@ -189,7 +188,7 @@ export function addToCart(artworkId) {
   }
   if (!state.user) {
     state.postAuthAction = { type: "addToCart", artworkId };
-    showAuthGate("login");
+    hooks.showAuthGate("login");
     toast("Inicia sesión para agregar obras al carrito.", "info");
     return;
   }
@@ -227,7 +226,7 @@ export function removeFromCart(artworkId) {
 export function openCart() {
   if (!state.user) {
     state.postAuthAction = { type: "openCart" };
-    showAuthGate("login");
+    hooks.showAuthGate("login");
     toast("Inicia sesión para ver tu carrito y comprar.", "info");
     return;
   }
@@ -236,7 +235,7 @@ export function openCart() {
     const total = items.reduce((s, it) => s + Number(it.price_mxn || 0), 0);
     window.GalanPixels?.initiateCheckout(items, total);
   }
-  switchView("cart");
+  hooks.switchView("cart");
 }
 
 export function renderCart() {
