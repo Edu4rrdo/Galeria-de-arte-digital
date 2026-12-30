@@ -217,6 +217,13 @@ def favicon_ico():
 
 
 @public_bp.route("/")
+@public_bp.route("/galeria")
+@public_bp.route("/catalogo")
+@public_bp.route("/carrito")
+@public_bp.route("/cuenta")
+@public_bp.route("/pedidos")
+@public_bp.route("/direcciones")
+@public_bp.route("/admin")
 def index():
     conn = get_conn()
     try:
@@ -228,19 +235,26 @@ def index():
     return render_template("index.html", **ctx)
 
 
-@public_bp.route("/obra/<slug>")
-def artwork_page(slug: str):
+@public_bp.route("/obra/<artwork_id>")
+def artwork_page(artwork_id: str):
     conn = get_conn()
     try:
         settings = get_settings(conn)
         require_login = settings.get("require_login", "false") == "true"
         art = None
         if not require_login or _current_user(conn) is not None:
-            art = conn.execute(
-                "SELECT slug, title, artist, dimensions, technique, creation_year, category, "
-                "description, price_mxn, status FROM artworks WHERE slug = ? AND deleted_at = ''",
-                (slug,),
-            ).fetchone()
+            if str(artwork_id).isdigit():
+                art = conn.execute(
+                    "SELECT slug, title, artist, dimensions, technique, creation_year, category, "
+                    "description, price_mxn, status FROM artworks WHERE id = ? AND deleted_at = ''",
+                    (int(artwork_id),),
+                ).fetchone()
+            else:
+                art = conn.execute(
+                    "SELECT slug, title, artist, dimensions, technique, creation_year, category, "
+                    "description, price_mxn, status FROM artworks WHERE slug = ? AND deleted_at = ''",
+                    (artwork_id,),
+                ).fetchone()
         base_url = _resolve_app_base_url()
         if art is None:
             ctx = _build_home_seo(conn, settings, base_url)

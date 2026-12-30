@@ -507,9 +507,17 @@ export function applyRoomScale(art) {
   }
 }
 
-export function openArtworkDetail(artworkId, preserveMode = false) {
+export function openArtworkDetail(artworkId, preserveMode = false, navOpts = {}) {
   const art = state.artworks.find((a) => a.id === artworkId);
   if (!art) return;
+  const modalEl = document.getElementById("artwork-modal");
+  const wasClosed = !modalEl || modalEl.classList.contains("hidden");
+  if (wasClosed && !navOpts.skipHistory) {
+    state.artworkReturnView = state.activeView || "gallery";
+    state.artworkReturnPath = window.location.pathname.startsWith("/obra/")
+      ? (state.artworkReturnPath || "/galeria")
+      : (window.location.pathname || "/galeria");
+  }
   state.detailArtwork = art;
 
   document.getElementById("modal-art-img").src = art.detail_url || art.image_url;
@@ -571,6 +579,11 @@ export function openArtworkDetail(artworkId, preserveMode = false) {
   setDetailVisualMode(preserveMode ? (state.detailVisualMode || "original") : "original");
   setModalZoom(1);
   openModal("artwork-modal");
+  const galleryName = state.config.gallery_name || "Galería Galán";
+  document.title = `${art.title} — ${galleryName} · Galán Arte`;
+  if (!navOpts.skipHistory) {
+    hooks.syncArtworkUrl?.(art, { replace: Boolean(navOpts.replace) });
+  }
   window.GalanPixels?.viewContent(art);
   const closeBtn = document.querySelector("#artwork-modal .modal-close");
   if (closeBtn) closeBtn.focus();
@@ -712,7 +725,7 @@ export function stepDetailModal(delta) {
   const list = pool.length ? pool : state.artworks;
   const idx = list.findIndex((a) => a.id === state.detailArtwork.id);
   const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
-  openArtworkDetail(list[nextIdx].id, true);
+  openArtworkDetail(list[nextIdx].id, true, { replace: true });
 }
 
 export function setDetailVisualMode(mode) {

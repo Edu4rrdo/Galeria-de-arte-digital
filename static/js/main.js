@@ -325,12 +325,156 @@ export async function loadAccount2faStatus() {
   }
 }
 
-export function switchView(viewName) {
-  if (viewName === "manage" && !isManager()) viewName = "gallery";
+const VIEW_TO_PATH = {
+  gallery: "/galeria",
+  catalog: "/catalogo",
+  cart: "/carrito",
+  account: "/cuenta",
+  orders: "/pedidos",
+  addresses: "/direcciones",
+  manage: "/admin",
+};
+
+const PATH_TO_VIEW = {
+  "/": "gallery",
+  "/galeria": "gallery",
+  "/catalogo": "catalog",
+  "/carrito": "cart",
+  "/cuenta": "account",
+  "/pedidos": "orders",
+  "/direcciones": "addresses",
+  "/admin": "manage",
+};
+
+function normalizePath(pathname) {
+  const clean = String(pathname || "/").replace(/\/+$/, "");
+  return clean || "/";
+}
+
+function parseRouteFromPath(pathname) {
+  const clean = normalizePath(pathname);
+  const artMatch = clean.match(/^\/obra\/([^/]+)$/);
+  if (artMatch) {
+    let ref = artMatch[1];
+    try {
+      ref = decodeURIComponent(ref);
+    } catch {
+      // ignore malformed percent encoding
+    }
+    return { type: "artwork", ref };
+  }
+  return { type: "view", viewName: PATH_TO_VIEW[clean] || "gallery" };
+}
+
+function findArtworkByRef(ref) {
+  const raw = String(ref || "").trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const id = Number(raw);
+    const byId = state.artworks.find((a) => a.id === id);
+    if (byId) return byId;
+  }
+  return state.artworks.find((a) => a.slug === raw) || null;
+}
+
+function artworkUrlPath(art) {
+  return `/obra/${art.slug || art.id}`;
+}
+
+function restoreDefaultTitle() {
+  const name = state.config.gallery_name || "Galería Galán";
+  document.title = `${name} · Galán Arte | Cuadros Originales al Óleo`;
+}
+
+function navigateToPath(path, { replace = false, stateData = {} } = {}) {
+  if (!window.history || typeof window.history.pushState !== "function") return;
+  const target = normalizePath(path);
+  const current = normalizePath(window.location.pathname);
+  if (current === target && !window.location.search) {
+    if (replace) {
+      window.history.replaceState(stateData, "", target);
+    }
+    return;
+  }
+  if (replace) {
+    window.history.replaceState(stateData, "", target);
+  } else {
+    window.history.pushState(stateData, "", target);
+  }
+}
+
+export function syncArtworkUrl(art, { replace = false } = {}) {
+  if (!art) return;
+  navigateToPath(artworkUrlPath(art), {
+    replace,
+    stateData: { view: state.artworkReturnView || state.activeView || "gallery", artworkId: art.id },
+  });
+}
+
+export function onArtworkModalClosed() {
+  if (!normalizePath(window.location.pathname).startsWith("/obra/")) return;
+  const targetView = state.artworkReturnView || state.activeView || "gallery";
+  const retPath = state.artworkReturnPath && !normalizePath(state.artworkReturnPath).startsWith("/obra/")
+    ? state.artworkReturnPath
+    : (VIEW_TO_PATH[targetView] || "/galeria");
+  navigateToPath(retPath, { replace: false, stateData: { view: targetView } });
+  restoreDefaultTitle();
+}
+
+export function applyRouteFromLocation({ fromPopstate = false, isInitial = false } = {}) {
+  const route = parseRouteFromPath(window.location.pathname);
+  if (route.type === "artwork") {
+    if (isInitial || !document.querySelector(".view.active")) {
+      switchView("gallery", { skipHistory: true });
+      state.artworkReturnView = "gallery";
+      state.artworkReturnPath = "/galeria";
+    }
+    const initSlug = (document.body.dataset.initialSlug || "").trim();
+    const matched = findArtworkByRef(route.ref) || (isInitial && initSlug ? findArtworkByRef(initSlug) : null);
+    if (matched) {
+      openArtworkDetail(matched.id, false, { skipHistory: true });
+    } else {
+      closeModal("artwork-modal", { skipHistory: true });
+      switchView("gallery", { skipHistory: fromPopstate, replace: true });
+    }
+    return;
+  }
+
+  closeFullscreenZoom();
+  closeModal("artwork-modal", { skipHistory: true });
+  const keepRoot = isInitial && normalizePath(window.location.pathname) === "/";
+  switchView(route.viewName, {
+    skipHistory: fromPopstate,
+    replace: isInitial,
+    preserveRoot: keepRoot,
+  });
+}
+
+export function switchView(viewName, navOpts = {}) {
+  if (viewName === "manage" && !isManager()) {
+    if (!state.user) {
+      if (!document.querySelector(".view.active")) {
+        document.getElementById("view-gallery").classList.add("active");
+        renderVirtualRoom();
+      }
+      state.postAuthAction = { type: "view", viewName: "manage" };
+      showAuthGate("login");
+      return;
+    }
+    viewName = "gallery";
+  }
   if (["orders", "addresses", "account", "cart"].includes(viewName) && !state.user) {
+    if (!document.querySelector(".view.active")) {
+      document.getElementById("view-gallery").classList.add("active");
+      renderVirtualRoom();
+    }
     state.postAuthAction = viewName === "cart" ? { type: "openCart" } : { type: "view", viewName };
     showAuthGate("login");
     return;
+  }
+  const artModal = document.getElementById("artwork-modal");
+  if (artModal && !artModal.classList.contains("hidden")) {
+    closeModal("artwork-modal", { skipHistory: true });
   }
   if (viewName !== "addresses") {
     state.selectingAddressForCart = false;
@@ -345,6 +489,13 @@ export function switchView(viewName) {
   if (cartOpenBtn) cartOpenBtn.classList.toggle("active", viewName === "cart");
   const accountOpenBtn = document.getElementById("account-open-btn");
   if (accountOpenBtn) accountOpenBtn.classList.toggle("active", viewName === "account");
+
+  if (!navOpts.skipHistory) {
+    const keepRoot = Boolean(navOpts.preserveRoot && normalizePath(window.location.pathname) === "/");
+    const targetPath = keepRoot ? "/" : (VIEW_TO_PATH[viewName] || "/galeria");
+    navigateToPath(targetPath, { replace: Boolean(navOpts.replace), stateData: { view: viewName } });
+    restoreDefaultTitle();
+  }
 
   if (viewName === "gallery") renderVirtualRoom();
   if (viewName === "catalog") renderCatalog();
@@ -1274,7 +1425,7 @@ export function bindEvents() {
     if (!state.detailArtwork) return;
     const alreadyInCart = Boolean(state.user && state.cart.includes(state.detailArtwork.id));
     addToCart(state.detailArtwork.id);
-    if (alreadyInCart) closeModal("artwork-modal");
+    if (alreadyInCart) closeModal("artwork-modal", { skipHistory: true });
   });
   document.getElementById("modal-art-fav-btn").addEventListener("click", () => {
     if (state.detailArtwork) toggleFavorite(state.detailArtwork.id);
@@ -1657,6 +1808,12 @@ export function bindEvents() {
   document.getElementById("new-user-btn").addEventListener("click", () => openUserForm(null));
   document.getElementById("user-form").addEventListener("submit", saveUserForm);
 
+  // Browser History API navigation (Atrás / Adelante)
+  window.addEventListener("popstate", () => {
+    if (!state.user && state.config.require_login) return;
+    applyRouteFromLocation({ fromPopstate: true });
+  });
+
   // Order status change
   document.addEventListener("change", async (e) => {
     const sel = e.target.closest("[data-order-status]");
@@ -1705,12 +1862,9 @@ export async function init() {
     showAppShell();
     const handledReturn = await handleMercadoPagoReturn();
     if (!handledReturn) {
-      switchView(state.activeView);
-      const initSlug = (document.body.dataset.initialSlug || "").trim();
-      if (initSlug) {
-        const matched = state.artworks.find((a) => a.slug === initSlug);
-        if (matched) openArtworkDetail(matched.id);
-      } else if (!window.location.hash && window.scrollY > 0) {
+      applyRouteFromLocation({ isInitial: true });
+      const currentRoute = parseRouteFromPath(window.location.pathname);
+      if (currentRoute.type !== "artwork" && !window.location.hash && window.scrollY > 0) {
         window.scrollTo({ top: 0, behavior: "auto" });
       }
     }
@@ -1722,5 +1876,11 @@ export async function init() {
 hooks.setModalZoom = setModalZoom;
 hooks.showAuthGate = showAuthGate;
 hooks.switchView = switchView;
+hooks.syncArtworkUrl = syncArtworkUrl;
+hooks.onArtworkModalClosed = onArtworkModalClosed;
 
-init();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => init(), { once: true });
+} else {
+  init();
+}

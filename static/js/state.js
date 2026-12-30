@@ -4,6 +4,8 @@ export const hooks = {
   setModalZoom: null,
   showAuthGate: null,
   switchView: null,
+  syncArtworkUrl: null,
+  onArtworkModalClosed: null,
 };
 
 export const MP_METHOD = "Mercado Pago (Tarjeta / SPEI / MSI / OXXO)";
@@ -60,6 +62,8 @@ export const state = {
   cart: loadCart(),
   detailArtwork: null,
   detailVisualMode: "original",
+  artworkReturnView: "gallery",
+  artworkReturnPath: "/galeria",
   activeView: "gallery",
   manageTab: "overview",
   manageArtSubtab: "active",
@@ -160,7 +164,16 @@ export function openModal(id) {
   document.getElementById(id).classList.remove("hidden");
 }
 
-export function closeModal(id) {
-  document.getElementById(id).classList.add("hidden");
-  if (id === "artwork-modal") hooks.setModalZoom?.(1);
+export function closeModal(id, opts = {}) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const wasOpen = !el.classList.contains("hidden");
+  el.classList.add("hidden");
+  if (id === "artwork-modal" && wasOpen) {
+    hooks.setModalZoom?.(1);
+    state.detailArtwork = null;
+    if (!opts.skipHistory) {
+      hooks.onArtworkModalClosed?.();
+    }
+  }
 }
