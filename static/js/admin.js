@@ -598,17 +598,19 @@ export function bindCropCanvasEvents() {
 }
 
 export function calcFinalMpPrice(netPrice) {
-  const base = Number(netPrice || 0);
+  const base = Math.round(Number(netPrice || 0) * 100) / 100;
   if (!Number.isFinite(base) || base <= 0) return 0;
   const fee = state.config.mp_fee || { enabled: true, percent: 3.49, fixed_mxn: 4.0, iva_percent: 16 };
-  if (fee.enabled === false) return Math.round(base * 100) / 100;
+  if (fee.enabled === false) return base;
   const pct = Math.max(0, Math.min(35, Number(fee.percent ?? 3.49)));
   const fixed = Math.max(0, Math.min(500, Number(fee.fixed_mxn ?? 4.0)));
   const iva = Math.max(0, Math.min(30, Number(fee.iva_percent ?? 16)));
   const r = (pct / 100) * (1 + iva / 100);
   const f = fixed * (1 + iva / 100);
   if (r >= 0.9) return base;
-  return Math.ceil((base + f) / (1 - r));
+  const exactCents = Math.ceil(((base + f) / (1 - r)) * 100 - 1e-9);
+  const commercialCents = Math.floor(exactCents / 1000) * 1000 + 999;
+  return Math.round(commercialCents) / 100;
 }
 
 export function updateArtworkFinalPricePreview() {

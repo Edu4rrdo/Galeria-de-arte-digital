@@ -574,7 +574,7 @@ def send_vip_early_access_email(
     slug = str(artwork.get("slug") or "")
     price_val = artwork.get("price_mxn")
     status = str(artwork.get("status") or "disponible")
-    price_text = "" if status == "exhibicion" or price_val is None else f"${float(price_val):,.0f} MXN"
+    price_text = "" if status == "exhibicion" or price_val is None else f"${float(price_val):,.2f} MXN"
 
     clean_base = (base_url or "").rstrip("/")
     art_url = f"{clean_base}/obra/{slug}" if (clean_base and slug) else f"{clean_base}/"

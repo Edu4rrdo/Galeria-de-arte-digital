@@ -469,7 +469,9 @@ def _gross_up_artwork_price(net_price: float, settings: dict | None) -> float:
     enabled, r, f = _mp_fee_params(settings)
     if not enabled or base <= 0 or r >= 0.9:
         return base
-    return float(math.ceil((base + f) / (1.0 - r)))
+    exact_cents = math.ceil(((base + f) / (1.0 - r)) * 100.0 - 1e-9)
+    commercial_cents = (exact_cents // 1000) * 1000 + 999
+    return round(commercial_cents / 100.0, 2)
 
 
 def _gross_up_shipping_price(net_shipping: float, settings: dict | None) -> float:
@@ -477,7 +479,8 @@ def _gross_up_shipping_price(net_shipping: float, settings: dict | None) -> floa
     enabled, r, _ = _mp_fee_params(settings)
     if not enabled or base <= 0 or r >= 0.9:
         return base
-    return float(math.ceil(base / (1.0 - r)))
+    exact_cents = math.ceil((base / (1.0 - r)) * 100.0 - 1e-9)
+    return round(exact_cents / 100.0, 2)
 
 
 def _apply_shipping_fee_to_quotes(quotes: list[dict], settings: dict | None) -> list[dict]:
