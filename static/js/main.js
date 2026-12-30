@@ -6,7 +6,7 @@ import { api } from "./api.js";
 import { applyBranding, bindZoomStage, closeFullscreenZoom, fillCategorySelects, getRoomArtworks, loadArtworks, openArtworkDetail, openFullscreenZoom, renderArtistIntro, renderCatalog, renderRoomTabs, renderVirtualRoom, setDetailVisualMode, setLbZoom, setModalZoom, stepDetailModal, stepRoom, syncOpenDetailModalButtons, toggleFavorite } from "./gallery.js";
 import { addToCart, getSelectedAddress, loadAddresses, lookupAddressZip, openAddressForm, openCart, removeFromCart, renderAddressesView, renderCart, saveAddressForm } from "./cart.js";
 import { compressClaimPhotoClient, handleMercadoPagoReturn, loadMyOrders, openDamageClaimModal, quoteCheckoutShipping, renderShippingRates, submitCheckout, updatePaymentMethodNote } from "./checkout.js";
-import { FULL_CROP_CORNERS, bindCropCanvasEvents, confirmPendingDelete, deleteArtwork, downloadCertificatePdf, handleCropFileSelected, loadManageOrders, loadManagePromos, loadManageTrash, loadManageView, openArtworkForm, openConfirmDeleteModal, openUserForm, renderCropCanvas, renderManageArtworks, renderManageCategories, renderManagePromos, restoreArtwork, runAutoCropDetection, saveArtworkForm, saveSettings, saveUserForm, switchArtSubtab, switchManageTab, updateArtworkFinalPricePreview } from "./admin.js";
+import { FULL_CROP_CORNERS, bindCropCanvasEvents, confirmPendingDelete, deleteArtwork, downloadCertificatePdf, handleCropFileSelected, loadManageOrders, loadManagePromos, loadManageTrash, loadManageView, openArtworkForm, openConfirmDeleteModal, openUserForm, renderCropCanvas, renderManageArtworks, renderManageCategories, renderManagePromos, renderMarketingCardPreview, renderMarketingQrList, renderMarketingStandPreview, restoreArtwork, runAutoCropDetection, saveArtworkForm, saveSettings, saveUserForm, setMarketingCardSide, submitBusinessCardPdf, submitDisplayStandPdf, submitQrSheetPdf, switchArtSubtab, switchManageTab, switchMarketingSubtab, updateArtworkFinalPricePreview } from "./admin.js";
 
 export function showAuthGate(defaultTab = "login") {
   const gate = document.getElementById("auth-gate");
@@ -1602,6 +1602,91 @@ export function bindEvents() {
     }
   });
   document.getElementById("manage-promos-search")?.addEventListener("input", renderManagePromos);
+
+  // Marketing Studio events
+  document.querySelectorAll("[data-mk-subtab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchMarketingSubtab(btn.dataset.mkSubtab));
+  });
+  document.querySelectorAll("[data-mk-card-side]").forEach((btn) => {
+    btn.addEventListener("click", () => setMarketingCardSide(btn.dataset.mkCardSide));
+  });
+  [
+    "mk-card-preset", "mk-card-theme", "mk-card-w", "mk-card-h", "mk-card-layout",
+    "mk-card-gallery", "mk-card-person", "mk-card-role", "mk-card-tagline",
+    "mk-card-phone", "mk-card-email", "mk-card-location", "mk-card-inc-fb",
+    "mk-card-inc-tt", "mk-card-inc-yt", "mk-card-qr-target", "mk-card-qr-caption",
+    "mk-card-artwork",
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", renderMarketingCardPreview);
+    el.addEventListener("change", renderMarketingCardPreview);
+  });
+  document.getElementById("mk-card-preview-pdf-btn")?.addEventListener("click", (e) => submitBusinessCardPdf(true, e.currentTarget));
+  document.getElementById("mk-card-download-btn")?.addEventListener("click", (e) => submitBusinessCardPdf(false, e.currentTarget));
+
+  [
+    "mk-stand-preset", "mk-stand-orientation", "mk-stand-w", "mk-stand-h", "mk-stand-mode",
+    "mk-stand-theme", "mk-stand-paper", "mk-stand-eyebrow", "mk-stand-headline",
+    "mk-stand-message", "mk-stand-qr-target", "mk-stand-artwork", "mk-stand-show-price",
+    "mk-stand-show-contact", "mk-stand-qr-caption",
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", renderMarketingStandPreview);
+    el.addEventListener("change", renderMarketingStandPreview);
+  });
+  document.getElementById("mk-stand-preview-pdf-btn")?.addEventListener("click", (e) => submitDisplayStandPdf(true, e.currentTarget));
+  document.getElementById("mk-stand-download-btn")?.addEventListener("click", (e) => submitDisplayStandPdf(false, e.currentTarget));
+
+  ["mk-qr-preset", "mk-qr-theme", "mk-qr-w", "mk-qr-h", "mk-qr-show-price", "mk-qr-show-thumb", "mk-qr-show-cta", "mk-qr-inc-catalog", "mk-qr-search"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", renderMarketingQrList);
+    el.addEventListener("change", renderMarketingQrList);
+  });
+  document.getElementById("mk-qr-select-avail-btn")?.addEventListener("click", () => {
+    state.marketingSelectedQrIds = state.artworks.filter((a) => a.status === "disponible").map((a) => a.id);
+    renderMarketingQrList();
+  });
+  document.getElementById("mk-qr-clear-btn")?.addEventListener("click", () => {
+    state.marketingSelectedQrIds = [];
+    const catChk = document.getElementById("mk-qr-inc-catalog");
+    if (catChk) catChk.checked = false;
+    renderMarketingQrList();
+  });
+  document.getElementById("mk-qr-preview-sheet-btn")?.addEventListener("click", (e) => submitQrSheetPdf(true, null, e.currentTarget));
+  document.getElementById("mk-qr-download-sheet-btn")?.addEventListener("click", (e) => submitQrSheetPdf(false, null, e.currentTarget));
+  document.getElementById("mk-qr-list")?.addEventListener("change", (e) => {
+    const chk = e.target.closest("[data-mk-qr-check]");
+    if (!chk) return;
+    const aid = Number(chk.dataset.mkQrCheck);
+    if (chk.checked) {
+      if (!state.marketingSelectedQrIds.includes(aid)) state.marketingSelectedQrIds.push(aid);
+    } else {
+      state.marketingSelectedQrIds = state.marketingSelectedQrIds.filter((x) => x !== aid);
+    }
+    const countEl = document.getElementById("mk-qr-sel-count");
+    const incCat = Boolean(document.getElementById("mk-qr-inc-catalog")?.checked);
+    if (countEl) countEl.textContent = String(state.marketingSelectedQrIds.length + (incCat ? 1 : 0));
+  });
+  document.getElementById("mk-qr-list")?.addEventListener("click", async (e) => {
+    const copyBtn = e.target.closest("[data-mk-copy-url]");
+    if (copyBtn) {
+      const url = copyBtn.dataset.mkCopyUrl || "";
+      try {
+        await navigator.clipboard.writeText(url);
+        toast("Enlace copiado.", "success");
+      } catch {
+        toast(url, "info");
+      }
+      return;
+    }
+    const singleBtn = e.target.closest("[data-mk-single-cedule]");
+    if (singleBtn) {
+      await submitQrSheetPdf(false, Number(singleBtn.dataset.mkSingleCedule), singleBtn);
+    }
+  });
   document.getElementById("promos-notify-send-btn")?.addEventListener("click", async () => {
     const artId = Number(document.getElementById("promos-notify-artwork")?.value || 0);
     if (!artId) return;

@@ -11,6 +11,7 @@
             <button class="manage-tab" data-manage-tab="artworks">Obras</button>
             <button class="manage-tab" data-manage-tab="orders">Pedidos</button>
             <button class="manage-tab" data-manage-tab="promos">Promociones</button>
+            <button class="manage-tab" data-manage-tab="marketing">Marketing</button>
             <button class="manage-tab" data-manage-tab="settings">Configuración</button>
             <button class="manage-tab hidden" data-manage-tab="users" id="manage-users-tab">Usuarios</button>
           </div>
@@ -121,6 +122,336 @@
               </thead>
               <tbody id="manage-promos-tbody"></tbody>
             </table>
+          </div>
+        </div>
+
+        <!-- Tab: Marketing y Material Impreso -->
+        <div class="manage-pane" id="manage-pane-marketing">
+          <div class="art-subtabs" role="tablist" aria-label="Herramientas de marketing">
+            <button type="button" class="art-subtab active" data-mk-subtab="cards">Tarjetas de Presentación</button>
+            <button type="button" class="art-subtab" data-mk-subtab="stands">Exhibidores de Acrílico</button>
+            <button type="button" class="art-subtab" data-mk-subtab="qrs">QR de Obras y Exposiciones</button>
+          </div>
+
+          <!-- Subpanel 1: Tarjetas de Presentación -->
+          <div id="mk-pane-cards" class="mk-subpane">
+            <div class="marketing-studio-grid">
+              <div class="marketing-controls info-card">
+                <h3>Tarjetas de Presentación (PDF imprenta)</h3>
+                <p class="muted" style="font-size:12px;margin:-4px 0 14px">Genera frente y reverso con guías de corte exactas para imprimir en papel grueso a doble cara (borde largo) o llevar directo a imprenta.</p>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="mk-card-preset">Medida de tarjeta</label>
+                    <select id="mk-card-preset">
+                      <option value="9x5" selected>9 × 5 cm (Estándar México)</option>
+                      <option value="8.5x5.5">8.5 × 5.5 cm (Europea)</option>
+                      <option value="8.9x5.1">8.9 × 5.1 cm (US / 3.5×2")</option>
+                      <option value="custom">Medida personalizada…</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="mk-card-theme">Estilo visual</label>
+                    <select id="mk-card-theme">
+                      <option value="dark" selected>Obsidiana &amp; Oro</option>
+                      <option value="ivory">Marfil Museo (ahorro tinta)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field-row hidden" id="mk-card-custom-dims">
+                  <div class="field">
+                    <label for="mk-card-w">Ancho (cm, 6–12)</label>
+                    <input id="mk-card-w" type="number" step="0.1" min="6" max="12" value="9">
+                  </div>
+                  <div class="field">
+                    <label for="mk-card-h">Alto (cm, 4–9)</label>
+                    <input id="mk-card-h" type="number" step="0.1" min="4" max="9" value="5">
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="mk-card-layout">Formato de PDF</label>
+                  <select id="mk-card-layout">
+                    <option value="sheet" selected>Planilla Carta doble cara (con guías de corte)</option>
+                    <option value="single">Tarjeta individual a medida (2 págs: frente y reverso)</option>
+                  </select>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="mk-card-gallery">Nombre de galería</label>
+                    <input id="mk-card-gallery" type="text" maxlength="60">
+                  </div>
+                  <div class="field">
+                    <label for="mk-card-person">Nombre en la tarjeta</label>
+                    <input id="mk-card-person" type="text" maxlength="80">
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="mk-card-role">Cargo / especialidad</label>
+                  <input id="mk-card-role" type="text" maxlength="90" placeholder="Fundador y Director · Pintor Original">
+                </div>
+
+                <div class="field">
+                  <label for="mk-card-tagline">Subtítulo del frente</label>
+                  <input id="mk-card-tagline" type="text" maxlength="120">
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="mk-card-phone">Teléfono / WhatsApp</label>
+                    <input id="mk-card-phone" type="text" maxlength="32">
+                  </div>
+                  <div class="field">
+                    <label for="mk-card-email">Correo</label>
+                    <input id="mk-card-email" type="email" maxlength="100">
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="mk-card-location">Ciudad / ubicación</label>
+                  <input id="mk-card-location" type="text" maxlength="80">
+                </div>
+
+                <div class="mk-checks-row">
+                  <label class="toggle-row"><input id="mk-card-inc-fb" type="checkbox" checked><span>Facebook</span></label>
+                  <label class="toggle-row"><input id="mk-card-inc-tt" type="checkbox" checked><span>TikTok</span></label>
+                  <label class="toggle-row"><input id="mk-card-inc-yt" type="checkbox" checked><span>YouTube</span></label>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="mk-card-qr-target">Destino del código QR</label>
+                    <select id="mk-card-qr-target">
+                      <option value="home" selected>Página principal</option>
+                      <option value="catalog">Catálogo y tienda</option>
+                      <option value="artwork">Obra específica</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="mk-card-qr-caption">Texto bajo el QR</label>
+                    <input id="mk-card-qr-caption" type="text" maxlength="48" value="Escanea la colección">
+                  </div>
+                </div>
+
+                <div class="field hidden" id="mk-card-art-wrap">
+                  <label for="mk-card-artwork">Obra para el QR</label>
+                  <select id="mk-card-artwork"></select>
+                </div>
+
+                <div class="mk-btn-row">
+                  <button type="button" id="mk-card-preview-pdf-btn" class="btn btn-outline">Vista previa PDF</button>
+                  <button type="button" id="mk-card-download-btn" class="btn btn-gold">Descargar PDF listo para imprimir</button>
+                </div>
+              </div>
+
+              <div class="marketing-preview-stage">
+                <div class="mk-preview-head">
+                  <span class="muted" id="mk-card-dim-label">Vista previa · 9 × 5 cm</span>
+                  <div class="mk-side-toggle">
+                    <button type="button" class="btn btn-outline btn-sm active" data-mk-card-side="front">Frente</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-mk-card-side="back">Reverso</button>
+                  </div>
+                </div>
+                <div class="mk-card-preview mk-theme-dark" id="mk-card-preview">
+                  <div class="mk-card-face mk-card-front" id="mk-card-front-face">
+                    <img src="/static/logo-mark.png" alt="GA" class="mk-card-logo">
+                    <div class="mk-card-gallery-name" id="mk-prev-card-gallery">Galería Galán</div>
+                    <div class="mk-card-rule"></div>
+                    <div class="mk-card-tagline" id="mk-prev-card-tagline"></div>
+                    <div class="mk-card-domain" id="mk-prev-card-domain">galeriagalan.com.mx</div>
+                  </div>
+                  <div class="mk-card-face mk-card-back hidden" id="mk-card-back-face">
+                    <div class="mk-card-back-info">
+                      <div class="mk-card-person" id="mk-prev-card-person"></div>
+                      <div class="mk-card-role" id="mk-prev-card-role"></div>
+                      <div class="mk-card-rule-sm"></div>
+                      <div class="mk-card-meta-lines" id="mk-prev-card-lines"></div>
+                    </div>
+                    <div class="mk-card-back-qr">
+                      <div class="mk-qr-plate"><img id="mk-prev-card-qr" src="" alt="QR tarjeta"></div>
+                      <span id="mk-prev-card-qr-cap">Escanea la colección</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Subpanel 2: Exhibidores / Pancartitas de Acrílico -->
+          <div id="mk-pane-stands" class="mk-subpane hidden">
+            <div class="marketing-studio-grid">
+              <div class="marketing-controls info-card">
+                <h3>Exhibidores / Pancartitas para Acrílico</h3>
+                <p class="muted" style="font-size:12px;margin:-4px 0 14px">Diseñadas para portamenús o exhibidores de acrílico en galerías, bazares, cafés o ferias de arte. Elige la medida exacta de tu base.</p>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="mk-stand-preset">Medida del acrílico</label>
+                    <select id="mk-stand-preset">
+                      <option value="10x15" selected>10 × 15 cm (Estándar mostrador)</option>
+                      <option value="13x18">13 × 18 cm (5 × 7")</option>
+                      <option value="14x21.6">14 × 21.6 cm (Media Carta)</option>
+                      <option value="15x20">15 × 20 cm (6 × 8")</option>
+                      <option value="21.6x27.9">21.6 × 27.9 cm (Carta completa)</option>
+                      <option value="custom">Medida personalizada…</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="mk-stand-orientation">Orientación</label>
+                    <select id="mk-stand-orientation">
+                      <option value="portrait" selected>Vertical (de pie)</option>
+                      <option value="landscape">Horizontal (acostado)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field-row hidden" id="mk-stand-custom-dims">
+                  <div class="field">
+                    <label for="mk-stand-w">Ancho base (cm, 7–28)</label>
+                    <input id="mk-stand-w" type="number" step="0.1" min="7" max="28" value="10">
+                  </div>
+                  <div class="field">
+                    <label for="mk-stand-h">Alto base (cm, 7–36)</label>
+                    <input id="mk-stand-h" type="number" step="0.1" min="7" max="36" value="15">
+                  </div>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="mk-stand-mode">Tipo de pancarta</label>
+                    <select id="mk-stand-mode">
+                      <option value="gallery" selected>Promoción de la galería</option>
+                      <option value="artwork">Destacar una obra específica</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="mk-stand-theme">Estilo visual</label>
+                    <select id="mk-stand-theme">
+                      <option value="dark" selected>Obsidiana &amp; Oro</option>
+                      <option value="ivory">Marfil Museo</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="mk-stand-paper">Formato de impresión</label>
+                  <select id="mk-stand-paper">
+                    <option value="letter_crop" selected>Centrado en hoja Carta con guías de corte</option>
+                    <option value="exact">A medida exacta del acrílico (imprenta / sin margen)</option>
+                  </select>
+                </div>
+
+                <div id="mk-stand-gallery-fields">
+                  <div class="field">
+                    <label for="mk-stand-eyebrow">Etiqueta superior</label>
+                    <input id="mk-stand-eyebrow" type="text" maxlength="80" value="EXPOSICIÓN Y TIENDA EN LÍNEA">
+                  </div>
+                  <div class="field">
+                    <label for="mk-stand-headline">Título principal</label>
+                    <input id="mk-stand-headline" type="text" maxlength="100" value="Explora la colección completa">
+                  </div>
+                  <div class="field">
+                    <label for="mk-stand-message">Mensaje promocional</label>
+                    <textarea id="mk-stand-message" rows="2" maxlength="280">Escanea el código QR para ver obras disponibles, tamaños a escala en tu sala, precios y envíos asegurados a todo México.</textarea>
+                  </div>
+                  <div class="field">
+                    <label for="mk-stand-qr-target">Destino del código QR</label>
+                    <select id="mk-stand-qr-target">
+                      <option value="home" selected>Página principal</option>
+                      <option value="catalog">Catálogo completo</option>
+                      <option value="artwork">Obra específica</option>
+                    </select>
+                  </div>
+                  <label class="toggle-row">
+                    <input id="mk-stand-show-contact" type="checkbox" checked>
+                    <span>Mostrar teléfono, correo y redes al pie</span>
+                  </label>
+                </div>
+
+                <div class="field hidden" id="mk-stand-artwork-wrap">
+                  <label for="mk-stand-artwork">Selecciona la obra</label>
+                  <select id="mk-stand-artwork"></select>
+                  <label class="toggle-row" style="margin-top:8px">
+                    <input id="mk-stand-show-price" type="checkbox" checked>
+                    <span>Mostrar precio público en la pancarta</span>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <label for="mk-stand-qr-caption">Texto junto al QR</label>
+                  <input id="mk-stand-qr-caption" type="text" maxlength="60" value="Escanea con tu cámara">
+                </div>
+
+                <div class="mk-btn-row">
+                  <button type="button" id="mk-stand-preview-pdf-btn" class="btn btn-outline">Vista previa PDF</button>
+                  <button type="button" id="mk-stand-download-btn" class="btn btn-gold">Descargar PDF para acrílico</button>
+                </div>
+              </div>
+
+              <div class="marketing-preview-stage">
+                <div class="mk-preview-head">
+                  <span class="muted" id="mk-stand-dim-label">Vista previa · 10 × 15 cm · Vertical</span>
+                </div>
+                <div class="mk-stand-preview mk-theme-dark" id="mk-stand-preview"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Subpanel 3: Códigos QR de Obras y Exposiciones -->
+          <div id="mk-pane-qrs" class="mk-subpane hidden">
+            <div class="info-card mk-qr-toolbar">
+              <div>
+                <h3>Códigos QR y Cédulas para Exposiciones</h3>
+                <p class="muted" style="font-size:12px;margin:2px 0 0">Si exhibes obras fuera de tu taller, pega la cédula junto al cuadro o comparte su QR: al escanearlo lleva directo a la ficha de la obra en la página.</p>
+              </div>
+              <div class="mk-qr-options-grid">
+                <div class="field">
+                  <label for="mk-qr-preset">Medida de cédula (PDF)</label>
+                  <select id="mk-qr-preset">
+                    <option value="10x7" selected>10 × 7 cm (Cédula museo)</option>
+                    <option value="8x5">8 × 5 cm (Compacta)</option>
+                    <option value="10x15">10 × 15 cm (Exhibidor vertical)</option>
+                    <option value="6x6">6 × 6 cm (QR cuadrado)</option>
+                    <option value="custom">Personalizada…</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mk-qr-theme">Estilo</label>
+                  <select id="mk-qr-theme">
+                    <option value="ivory" selected>Marfil Museo</option>
+                    <option value="dark">Obsidiana &amp; Oro</option>
+                  </select>
+                </div>
+                <div class="field hidden" id="mk-qr-custom-w-wrap">
+                  <label for="mk-qr-w">Ancho (cm)</label>
+                  <input id="mk-qr-w" type="number" step="0.1" min="5" max="20" value="10">
+                </div>
+                <div class="field hidden" id="mk-qr-custom-h-wrap">
+                  <label for="mk-qr-h">Alto (cm)</label>
+                  <input id="mk-qr-h" type="number" step="0.1" min="5" max="20" value="7">
+                </div>
+              </div>
+              <div class="mk-checks-row" style="margin-top:8px">
+                <label class="toggle-row"><input id="mk-qr-show-price" type="checkbox" checked><span>Incluir precio</span></label>
+                <label class="toggle-row"><input id="mk-qr-show-thumb" type="checkbox" checked><span>Incluir miniatura</span></label>
+                <label class="toggle-row"><input id="mk-qr-show-cta" type="checkbox" checked><span>Texto “Escanea…”</span></label>
+                <label class="toggle-row"><input id="mk-qr-inc-catalog" type="checkbox"><span>Incluir cédula del Catálogo</span></label>
+              </div>
+              <div class="pane-toolbar" style="margin:12px 0 0;flex-wrap:wrap;gap:8px">
+                <input id="mk-qr-search" type="search" class="toolbar-input" placeholder="Buscar obra…">
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button type="button" id="mk-qr-select-avail-btn" class="btn btn-outline btn-sm">Elegir disponibles</button>
+                  <button type="button" id="mk-qr-clear-btn" class="btn btn-ghost btn-sm">Limpiar</button>
+                  <button type="button" id="mk-qr-preview-sheet-btn" class="btn btn-outline btn-sm">Vista previa PDF</button>
+                  <button type="button" id="mk-qr-download-sheet-btn" class="btn btn-gold btn-sm">Descargar planilla PDF (<span id="mk-qr-sel-count">0</span>)</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mk-qr-list" id="mk-qr-list"></div>
           </div>
         </div>
 

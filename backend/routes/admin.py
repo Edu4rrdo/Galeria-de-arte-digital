@@ -68,6 +68,12 @@ from backend.data.db import (
 from backend.services.artwork_crop import detect_artwork_quad, parse_crop_corners
 from backend.services.certificate_pdf import build_artwork_certificate_pdf
 from backend.services.mailer import MailerError, is_email_configured, send_promo_artwork_email
+from backend.services.marketing_pdf import (
+    build_artwork_qr_sheet_pdf,
+    build_business_card_pdf,
+    build_display_stand_pdf,
+    build_qr_png,
+)
 import backend.services.order_workflow as order_wf
 from backend.services.shipping_envia import EnviaError, is_envia_configured
 
@@ -1404,3 +1410,462 @@ def update_user(user_id: int):
         return jsonify({"user": _serialize_user(updated)})
     finally:
         conn.close()
+
+
+def _resolve_marketing_qr_url(conn, target: str, artwork_id_raw, base_url: str) -> tuple[str, dict | None, str | None]:
+    clean_target = str(target or "home").strip().lower()
+    if clean_target == "catalog":
+        return f"{base_url}/catalogo", None, None
+    if clean_target == "artwork":
+        try:
+            aid = int(artwork_id_raw)
+        except (TypeError, ValueError):
+            return "", None, "Selecciona una obra válida para el código QR."
+        row = conn.execute(
+            "SELECT * FROM artworks WHERE id = ? AND deleted_at = ''",
+            (aid,),
+        ).fetchone()
+        if row is None:
+            return "", None, "La obra seleccionada no existe o está en la papelera."
+        slug = (row["slug"] or "").strip()
+        url = f"{base_url}/obra/{slug}" if slug else f"{base_url}/obra/{aid}"
+        return url, dict(row), None
+    return f"{base_url}/", None, None
+
+
+def _short_domain_label(base_url: str) -> str:
+    clean = str(base_url or "").strip().rstrip("/")
+    for prefix in ("https://", "http://"):
+        if clean.lower().startswith(prefix):
+            clean = clean[len(prefix):]
+    return clean.replace("www.", "").split("/")[0][:64] or "galeriagalan.com.mx"
+
+
+@admin_bp.route("/api/manage/marketing/qr.png")
+@require_roles("admin", "owner")
+def marketing_qr_png():
+    limited = _enforce_rate_limit(
+        "manage_marketing_qr",
+        limit=90,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
+
+    target = request.args.get("target", "home").strip().lower()
+    artwork_id_raw = request.args.get("artwork_id", "").strip()
+    theme = request.args.get("theme", "ivory").strip().lower()
+    if theme not in ("ivory", "dark"):
+        theme = "ivory"
+    try:
+        size_px = max(300, min(1600, int(request.args.get("size", "900"))))
+    except ValueError:
+        size_px = 900
+    download = request.args.get("download", "0").strip() in ("1", "true")
+
+    base_url = _resolve_app_base_url()
+    conn = get_conn()
+    try:
+        qr_url, art_row, err = _resolve_marketing_qr_url(conn, target, artwork_id_raw, base_url)
+    finally:
+        conn.close()
+    if err:
+        return jsonify({"error": err}), 404 if "no existe" in err else 400
+
+    png_bytes = build_qr_png(qr_url, theme=theme, size_px=size_px)
+    if target == "artwork" and art_row:
+        safe_slug = re.sub(r"[^a-zA-Z0-9-]+", "-", str(art_row.get("slug") or f"obra-{art_row['id']}")).strip("-")[:50]
+        filename = f"QR-{safe_slug}.png"
+    elif target == "catalog":
+        filename = "QR-Catalogo-Galeria-Galan.png"
+    else:
+        filename = "QR-Galeria-Galan.png"
+
+    resp = Response(png_bytes, mimetype="image/png")
+    resp.headers["Content-Disposition"] = f'{"attachment" if download else "inline"}; filename="{filename}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@admin_bp.route("/api/manage/marketing/business-card.pdf", methods=["POST"])
+@require_roles("admin", "owner")
+def marketing_business_card_pdf():
+    limited = _enforce_rate_limit(
+        "manage_marketing_pdf",
+        limit=30,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
+
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(
+        data,
+        {
+            "width_cm",
+            "height_cm",
+            "theme",
+            "layout",
+            "gallery_name",
+            "person_name",
+            "role_line",
+            "tagline",
+            "phone",
+            "email",
+            "location",
+            "include_facebook",
+            "include_tiktok",
+            "include_youtube",
+            "qr_target",
+            "artwork_id",
+            "qr_caption",
+            "inline",
+        },
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
+
+    try:
+        width_cm = round(float(data.get("width_cm", 9.0)), 2)
+        height_cm = round(float(data.get("height_cm", 5.0)), 2)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Las medidas deben ser valores numéricos válidos."}), 400
+    if not (6.0 <= width_cm <= 12.0) or not (4.0 <= height_cm <= 9.0):
+        return jsonify({"error": "Medidas de tarjeta fuera de rango (ancho 6–12 cm, alto 4–9 cm)."}), 400
+
+    theme = str(data.get("theme", "dark")).strip().lower()
+    if theme not in ("dark", "ivory"):
+        theme = "dark"
+    layout = str(data.get("layout", "sheet")).strip().lower()
+    if layout not in ("sheet", "single"):
+        layout = "sheet"
+    qr_target = str(data.get("qr_target", "home")).strip().lower()
+    inline_mode = _parse_bool(data.get("inline", False))
+
+    base_url = _resolve_app_base_url()
+    conn = get_conn()
+    try:
+        settings = get_settings(conn)
+        qr_url, _, err = _resolve_marketing_qr_url(conn, qr_target, data.get("artwork_id"), base_url)
+    finally:
+        conn.close()
+    if err:
+        return jsonify({"error": err}), 404 if "no existe" in err else 400
+
+    social_handles: list[tuple[str, str]] = []
+    if _parse_bool(data.get("include_tiktok", True)):
+        tt = str(settings.get("social_tiktok") or "").strip()
+        if tt:
+            handle = "@" + tt.rstrip("/").split("@")[-1].split("?")[0] if "@" in tt else "galan.arte"
+            social_handles.append(("TikTok", handle))
+    if _parse_bool(data.get("include_facebook", True)):
+        if str(settings.get("social_facebook") or "").strip():
+            social_handles.append(("FB", settings.get("gallery_name", "Galería Galán")))
+    if _parse_bool(data.get("include_youtube", True)):
+        yt = str(settings.get("social_youtube") or "").strip()
+        if yt:
+            handle = "@" + yt.rstrip("/").split("@")[-1].split("?")[0] if "@" in yt else "galanarte"
+            social_handles.append(("YT", handle))
+
+    gallery_name = str(data.get("gallery_name") or settings.get("gallery_name") or "Galería Galán").strip()[:60]
+    person_name = str(data.get("person_name") or settings.get("artist_name") or ARTIST_DEFAULT).strip()[:80]
+    role_line = str(data.get("role_line") or settings.get("artist_subtitle") or "Director · Pintor Original").strip()[:90]
+    tagline = str(data.get("tagline") or settings.get("gallery_tagline") or "").strip()[:120]
+    phone = str(data.get("phone") if data.get("phone") is not None else settings.get("origin_phone", "")).strip()[:32]
+    email = str(data.get("email") if data.get("email") is not None else settings.get("contact_email", "")).strip()[:100]
+    location = str(data.get("location") if data.get("location") is not None else settings.get("artist_location", "")).strip()[:80]
+    qr_caption = str(data.get("qr_caption") or "Escanea la colección").strip()[:48]
+
+    pdf_bytes = build_business_card_pdf(
+        width_cm=width_cm,
+        height_cm=height_cm,
+        theme=theme,
+        layout=layout,
+        gallery_name=gallery_name,
+        person_name=person_name,
+        role_line=role_line,
+        tagline=tagline,
+        phone=phone,
+        email=email,
+        location=location,
+        website_label=_short_domain_label(base_url),
+        social_handles=social_handles,
+        qr_url=qr_url,
+        qr_caption=qr_caption,
+    )
+    dim_tag = f"{width_cm:g}x{height_cm:g}cm".replace(".", "_")
+    filename = f"Tarjetas-Galeria-Galan-{dim_tag}.pdf"
+    resp = Response(pdf_bytes, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'{"inline" if inline_mode else "attachment"}; filename="{filename}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@admin_bp.route("/api/manage/marketing/display-stand.pdf", methods=["POST"])
+@require_roles("admin", "owner")
+def marketing_display_stand_pdf():
+    limited = _enforce_rate_limit(
+        "manage_marketing_pdf",
+        limit=30,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
+
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(
+        data,
+        {
+            "width_cm",
+            "height_cm",
+            "orientation",
+            "mode",
+            "theme",
+            "paper_mode",
+            "eyebrow",
+            "headline",
+            "message",
+            "qr_caption",
+            "qr_target",
+            "artwork_id",
+            "show_price",
+            "show_contact",
+            "inline",
+        },
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
+
+    try:
+        width_cm = round(float(data.get("width_cm", 10.0)), 2)
+        height_cm = round(float(data.get("height_cm", 15.0)), 2)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Las medidas deben ser valores numéricos válidos."}), 400
+    if not (7.0 <= width_cm <= 28.0) or not (7.0 <= height_cm <= 36.0):
+        return jsonify({"error": "Medidas fuera de rango (ancho 7–28 cm, alto 7–36 cm)."}), 400
+
+    orientation = str(data.get("orientation", "portrait")).strip().lower()
+    if orientation not in ("portrait", "landscape"):
+        orientation = "portrait"
+    mode = str(data.get("mode", "gallery")).strip().lower()
+    if mode not in ("gallery", "artwork"):
+        mode = "gallery"
+    theme = str(data.get("theme", "dark")).strip().lower()
+    if theme not in ("dark", "ivory"):
+        theme = "dark"
+    paper_mode = str(data.get("paper_mode", "letter_crop")).strip().lower()
+    if paper_mode not in ("exact", "letter_crop"):
+        paper_mode = "letter_crop"
+    show_price = _parse_bool(data.get("show_price", True))
+    show_contact = _parse_bool(data.get("show_contact", True))
+    inline_mode = _parse_bool(data.get("inline", False))
+    qr_target = "artwork" if mode == "artwork" else str(data.get("qr_target", "home")).strip().lower()
+
+    base_url = _resolve_app_base_url()
+    conn = get_conn()
+    try:
+        settings = get_settings(conn)
+        qr_url, art_row, err = _resolve_marketing_qr_url(conn, qr_target, data.get("artwork_id"), base_url)
+    finally:
+        conn.close()
+    if err:
+        return jsonify({"error": err}), 404 if "no existe" in err else 400
+
+    artwork_ctx = None
+    if mode == "artwork" and art_row is not None:
+        price_text = ""
+        if show_price and art_row.get("status") != "exhibicion":
+            final_p = _gross_up_artwork_price(float(art_row["price_mxn"]), settings)
+            price_text = f"${final_p:,.2f} MXN"
+        elif art_row.get("status") == "exhibicion":
+            price_text = "Solo exhibición"
+        artwork_ctx = {
+            "title": art_row["title"],
+            "artist": art_row["artist"],
+            "dimensions": art_row["dimensions"],
+            "technique": art_row["technique"],
+            "creation_year": art_row.get("creation_year") or "",
+            "price_text": price_text,
+            "image_path": _resolve_media_path(art_row["image_source"], art_row["image_filename"]),
+        }
+
+    gallery_name = settings.get("gallery_name", "Galería Galán")
+    contact_line = ""
+    social_line = ""
+    if show_contact:
+        c_parts = [p for p in (settings.get("origin_phone", "").strip(), settings.get("contact_email", "").strip()) if p]
+        contact_line = " · ".join(c_parts)
+        s_parts = []
+        tt = str(settings.get("social_tiktok") or "").strip()
+        if tt:
+            s_parts.append(f"TikTok @{tt.rstrip('/').split('@')[-1].split('?')[0]}" if "@" in tt else "TikTok @galan.arte")
+        yt = str(settings.get("social_youtube") or "").strip()
+        if yt:
+            s_parts.append(f"YouTube @{yt.rstrip('/').split('@')[-1].split('?')[0]}" if "@" in yt else "YouTube @galanarte")
+        if str(settings.get("social_facebook") or "").strip():
+            s_parts.append("Facebook: Galería Galán")
+        social_line = " · ".join(s_parts)
+
+    pdf_bytes = build_display_stand_pdf(
+        width_cm=width_cm,
+        height_cm=height_cm,
+        orientation=orientation,
+        mode=mode,
+        theme=theme,
+        paper_mode=paper_mode,
+        gallery_name=gallery_name,
+        eyebrow=str(data.get("eyebrow") or "EXPOSICIÓN Y TIENDA EN LÍNEA").strip()[:80],
+        headline=str(data.get("headline") or "Explora la colección completa").strip()[:100],
+        message=str(
+            data.get("message")
+            or "Escanea el código QR para ver obras disponibles, tamaños a escala en tu sala, precios y envíos asegurados a todo México."
+        ).strip()[:280],
+        qr_url=qr_url,
+        qr_caption=str(data.get("qr_caption") or "Escanea con tu cámara").strip()[:60],
+        website_label=_short_domain_label(base_url),
+        contact_line=contact_line,
+        social_line=social_line,
+        artwork=artwork_ctx,
+    )
+    dim_tag = f"{width_cm:g}x{height_cm:g}cm".replace(".", "_")
+    filename = f"Exhibidor-Galeria-Galan-{dim_tag}.pdf"
+    resp = Response(pdf_bytes, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'{"inline" if inline_mode else "attachment"}; filename="{filename}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@admin_bp.route("/api/manage/marketing/artwork-qr-sheet.pdf", methods=["POST"])
+@require_roles("admin", "owner")
+def marketing_artwork_qr_sheet_pdf():
+    limited = _enforce_rate_limit(
+        "manage_marketing_pdf",
+        limit=30,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
+
+    data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(
+        data,
+        {
+            "artwork_ids",
+            "include_catalog_card",
+            "width_cm",
+            "height_cm",
+            "theme",
+            "show_price",
+            "show_thumb",
+            "show_cta",
+            "inline",
+        },
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
+
+    try:
+        width_cm = round(float(data.get("width_cm", 10.0)), 2)
+        height_cm = round(float(data.get("height_cm", 7.0)), 2)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Las medidas de cédula deben ser numéricas."}), 400
+    if not (5.0 <= width_cm <= 20.0) or not (5.0 <= height_cm <= 20.0):
+        return jsonify({"error": "Medidas de cédula fuera de rango (5–20 cm)."}), 400
+
+    raw_ids = data.get("artwork_ids") or []
+    if not isinstance(raw_ids, list):
+        return jsonify({"error": "Lista de obras inválida."}), 400
+    try:
+        unique_ids = list(dict.fromkeys(int(x) for x in raw_ids))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Lista de obras inválida."}), 400
+    if len(unique_ids) > 50:
+        return jsonify({"error": "Selecciona máximo 50 obras por planilla."}), 400
+
+    include_catalog_card = _parse_bool(data.get("include_catalog_card", False))
+    if not unique_ids and not include_catalog_card:
+        return jsonify({"error": "Selecciona al menos una obra o el catálogo general."}), 400
+
+    theme = str(data.get("theme", "ivory")).strip().lower()
+    if theme not in ("ivory", "dark"):
+        theme = "ivory"
+    show_price = _parse_bool(data.get("show_price", True))
+    show_thumb = _parse_bool(data.get("show_thumb", True))
+    show_cta = _parse_bool(data.get("show_cta", True))
+    inline_mode = _parse_bool(data.get("inline", False))
+
+    base_url = _resolve_app_base_url()
+    conn = get_conn()
+    try:
+        settings = get_settings(conn)
+        gallery_name = settings.get("gallery_name", "Galería Galán")
+        items: list[dict] = []
+        if include_catalog_card:
+            items.append(
+                {
+                    "title": f"{gallery_name} — Catálogo",
+                    "artist": settings.get("artist_name", ARTIST_DEFAULT),
+                    "dimensions": "Colección en línea",
+                    "technique": "Obras originales y certificados",
+                    "creation_year": "",
+                    "price_text": "",
+                    "public_url": f"{base_url}/catalogo",
+                    "image_path": None,
+                }
+            )
+        if unique_ids:
+            placeholders = ",".join("?" for _ in unique_ids)
+            rows = conn.execute(
+                f"SELECT * FROM artworks WHERE id IN ({placeholders}) AND deleted_at = ''",
+                unique_ids,
+            ).fetchall()
+            row_map = {int(r["id"]): r for r in rows}
+            for aid in unique_ids:
+                r = row_map.get(aid)
+                if r is None:
+                    continue
+                price_text = ""
+                if r["status"] == "exhibicion":
+                    price_text = "Solo exhibición"
+                elif show_price:
+                    final_p = _gross_up_artwork_price(float(r["price_mxn"]), settings)
+                    price_text = f"${final_p:,.2f} MXN"
+                slug = (r["slug"] or "").strip()
+                items.append(
+                    {
+                        "title": r["title"],
+                        "artist": r["artist"],
+                        "dimensions": r["dimensions"],
+                        "technique": r["technique"],
+                        "creation_year": (r["creation_year"] or "").strip(),
+                        "price_text": price_text,
+                        "public_url": f"{base_url}/obra/{slug}" if slug else f"{base_url}/obra/{r['id']}",
+                        "image_path": _resolve_media_path(r["image_source"], r["image_filename"]) if show_thumb else None,
+                    }
+                )
+    finally:
+        conn.close()
+
+    if not items:
+        return jsonify({"error": "No se encontraron obras activas para generar las cédulas."}), 404
+
+    pdf_bytes = build_artwork_qr_sheet_pdf(
+        items=items,
+        width_cm=width_cm,
+        height_cm=height_cm,
+        theme=theme,
+        show_price=show_price,
+        show_thumb=show_thumb,
+        show_cta=show_cta,
+        gallery_name=gallery_name,
+    )
+    dim_tag = f"{width_cm:g}x{height_cm:g}cm".replace(".", "_")
+    filename = f"Cedulas-QR-Exposicion-{dim_tag}.pdf"
+    resp = Response(pdf_bytes, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'{"inline" if inline_mode else "attachment"}; filename="{filename}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
