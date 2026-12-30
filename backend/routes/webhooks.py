@@ -18,6 +18,10 @@ webhooks_bp = Blueprint("webhooks", __name__)
 
 @webhooks_bp.route("/api/webhooks/mercadopago", methods=["POST"])
 def mercadopago_webhook():
+    limited = _enforce_rate_limit("mp_webhook", limit=60, window_seconds=60)
+    if limited:
+        return limited
+
     body = request.get_json(silent=True) or {}
     data_id = (
         request.args.get("data.id")
@@ -31,7 +35,10 @@ def mercadopago_webhook():
     ).strip().lower()
 
     secret = mp_service.get_webhook_secret()
-    x_request_id = request.headers.get("x-request-id", "")
+    x_request_id = (request.headers.get("x-request-id") or "").strip()
+    if not secret and not mp_service.is_mp_sandbox():
+        _log_security_event("webhook_missing_secret", data_id=data_id)
+        return jsonify({"error": "Webhook no disponible: falta MP_WEBHOOK_SECRET en producción."}), 503
     if secret:
         x_signature = request.headers.get("x-signature", "")
         if not mp_service.verify_webhook_signature(x_signature, x_request_id, data_id, secret):
@@ -48,8 +55,17 @@ def mercadopago_webhook():
     if not mp_service.is_mp_configured():
         return jsonify({"ok": True, "ignored": "mp_not_configured"}), 200
 
+    req_key = f"req:{x_request_id}"[:120] if x_request_id else ""
     conn = get_conn()
     try:
+        if req_key:
+            dup = conn.execute(
+                "SELECT 1 FROM webhook_events WHERE event_key = ? LIMIT 1",
+                (req_key,),
+            ).fetchone()
+            if dup is not None:
+                return jsonify({"ok": True, "duplicate": True}), 200
+
         if is_order_event:
             try:
                 mp_data = mp_service.fetch_order(data_id)
@@ -70,10 +86,16 @@ def mercadopago_webhook():
         if updated_order is None:
             print(f"[AVISO MP WEBHOOK] Evento {data_id} ignorado: {reason}")
             return jsonify({"ok": True, "status": "ignored", "reason": reason}), 200
-        event_key = f"{x_request_id or data_id}:{updated_order.get('payment_status', '')}"[:120]
+        now_ev = utc_now()
+        if req_key:
+            conn.execute(
+                "INSERT OR IGNORE INTO webhook_events (event_key, received_at) VALUES (?, ?)",
+                (req_key, now_ev),
+            )
+        event_key = f"{data_id}:{updated_order.get('payment_status', '')}"[:120]
         conn.execute(
             "INSERT OR IGNORE INTO webhook_events (event_key, received_at) VALUES (?, ?)",
-            (event_key, utc_now()),
+            (event_key, now_ev),
         )
         conn.commit()
         return jsonify({"ok": True, "order_code": updated_order["order_code"]}), 200

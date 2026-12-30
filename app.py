@@ -3,6 +3,7 @@
 import hmac
 import os
 import secrets
+import sys
 from datetime import timedelta
 from urllib.parse import urlparse
 
@@ -27,10 +28,31 @@ os.makedirs(core.THUMBS_DIR, exist_ok=True)
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
+_is_gunicorn = "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower() or any(
+    "gunicorn" in os.path.basename(arg).lower() for arg in sys.argv
+)
+_strict_env = _is_gunicorn or os.environ.get("REQUIRE_STRICT_ENV", "false").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+)
 _secret_key = os.environ.get("SECRET_KEY", "").strip()
 if not _secret_key or _secret_key.upper().startswith("CHANGE_ME_"):
-    print("[AVISO] SECRET_KEY no definida en .env; se genera clave temporal para este proceso.")
+    if _strict_env:
+        raise RuntimeError(
+            "SECRET_KEY válida es obligatoria en producción (.env). "
+            "Genera una clave aleatoria de 64 caracteres hex antes de iniciar Gunicorn."
+        )
+    print("[AVISO] SECRET_KEY no definida en .env; se genera clave temporal para desarrollo/pruebas.")
     _secret_key = secrets.token_hex(32)
+
+_raw_cookie_secure = os.environ.get("COOKIE_SECURE", "").strip().lower()
+if _raw_cookie_secure in ("true", "1", "yes"):
+    _cookie_secure = True
+elif _raw_cookie_secure in ("false", "0", "no"):
+    _cookie_secure = False
+else:
+    _cookie_secure = os.environ.get("APP_BASE_URL", "").strip().lower().startswith("https://")
 
 app.config.update(
     SECRET_KEY=_secret_key,
@@ -38,7 +60,7 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "false").strip().lower() == "true",
+    SESSION_COOKIE_SECURE=_cookie_secure,
 )
 
 init_db()
@@ -86,11 +108,14 @@ def csrf_protect():
             return jsonify({"error": "Referencia no autorizada (CSRF)."}), 403
 
     provided_csrf = (request.headers.get("X-CSRF-Token") or "").strip()
-    if provided_csrf:
-        expected_csrf = session.get("csrf_token") or ""
-        if not expected_csrf or not hmac.compare_digest(provided_csrf, expected_csrf):
-            _log_security_event("csrf_blocked", reason="token_mismatch", path=request.path)
-            return jsonify({"error": "Token de seguridad (CSRF) inválido. Recarga la página."}), 403
+    expected_csrf = session.get("csrf_token") or ""
+    if not provided_csrf or not expected_csrf or not hmac.compare_digest(provided_csrf, expected_csrf):
+        _log_security_event(
+            "csrf_blocked",
+            reason="token_missing" if not provided_csrf else "token_mismatch",
+            path=request.path,
+        )
+        return jsonify({"error": "Token de seguridad (CSRF) inválido o ausente. Recarga la página."}), 403
     return None
 
 
@@ -115,6 +140,7 @@ def add_security_headers(response):
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; "
+        "object-src 'none'; "
         f"script-src {' '.join(script_src)}; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com data:; "
@@ -163,5 +189,5 @@ for _bp in ALL_BLUEPRINTS:
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8000"))
-    debug = os.environ.get("FLASK_ENV", "production").lower() == "development"
+    debug = os.environ.get("FLASK_DEBUG", "0").strip().lower() in ("1", "true")
     app.run(host="127.0.0.1", port=port, debug=debug)

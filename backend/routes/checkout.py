@@ -164,6 +164,8 @@ def shipping_quote():
         unique_ids = list(dict.fromkeys(int(x) for x in artwork_ids))
     except (TypeError, ValueError):
         return jsonify({"error": "Lista de obras inválida."}), 400
+    if len(unique_ids) > 25:
+        return jsonify({"error": "No es posible cotizar o procesar más de 25 obras en un solo pedido."}), 400
 
     conn = get_conn()
     try:
@@ -242,6 +244,8 @@ def create_order():
         unique_ids = list(dict.fromkeys(int(x) for x in artwork_ids))
     except (TypeError, ValueError):
         return jsonify({"error": "Lista de obras inválida."}), 400
+    if len(unique_ids) > 25:
+        return jsonify({"error": "No es posible cotizar o procesar más de 25 obras en un solo pedido."}), 400
 
     customer_name = str(data.get("customer_name", "")).strip()
     customer_phone = str(data.get("customer_phone", "")).strip()
@@ -338,6 +342,8 @@ def create_order():
             ), 409
 
         settings = get_settings(conn)
+        if settings.get("shipping_insured_default", "true") == "true":
+            shipping_insured = True
         charged_prices = {
             r["id"]: _gross_up_artwork_price(float(r["price_mxn"]), settings)
             for r in rows
@@ -346,52 +352,57 @@ def create_order():
         shipping_service_name = ""
 
         # Seguridad: siempre recalcular/verificar la tarifa de envío real en el servidor.
+        if not envia_service.is_envia_configured():
+            return jsonify(
+                {
+                    "error": "El servicio de cotización de envíos (Envia.com) no está configurado en el servidor."
+                }
+            ), 503
+
         has_quoted_selection = bool(shipping_carrier and shipping_service and len(dest_postal_code) == 5)
-        if has_quoted_selection and envia_service.is_envia_configured():
-            try:
-                dest_info, quotes = order_wf._get_cached_or_live_quotes(
-                    order_wf._origin_from_settings(settings),
-                    dest_postal_code,
-                    [dict(r) for r in rows],
-                    insured=shipping_insured,
-                )
-            except EnviaError as exc:
-                return jsonify({"error": str(exc)}), 400
-
-            quotes_with_fee = _apply_shipping_fee_to_quotes(quotes, settings)
-            matched = next(
-                (q for q in quotes_with_fee if q["carrier"] == shipping_carrier and q["service"] == shipping_service),
-                None,
-            )
-            if matched is None:
-                return jsonify(
-                    {"error": "La opción de envío seleccionada ya no está disponible. Vuelve a cotizar."}
-                ), 409
-
-            shipping = round(float(matched["total_price"]), 2)
-            shipping_service_name = f"{matched['carrier_name']} — {matched['service_name']}"
-            if not dest_city:
-                dest_city = dest_info["city"]
-            if not dest_state:
-                dest_state = dest_info["state_code"]
-        elif use_mp and envia_service.is_envia_configured():
+        if not has_quoted_selection:
             return jsonify(
                 {
                     "error": "Ingresa tu código postal de 5 dígitos y selecciona una opción de envío cotizada antes de pagar con Mercado Pago."
                 }
             ), 400
-        else:
-            shipping = 0.0
+
+        try:
+            dest_info, quotes = order_wf._get_cached_or_live_quotes(
+                order_wf._origin_from_settings(settings),
+                dest_postal_code,
+                [dict(r) for r in rows],
+                insured=shipping_insured,
+            )
+        except EnviaError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        quotes_with_fee = _apply_shipping_fee_to_quotes(quotes, settings)
+        matched = next(
+            (q for q in quotes_with_fee if q["carrier"] == shipping_carrier and q["service"] == shipping_service),
+            None,
+        )
+        if matched is None:
+            return jsonify(
+                {"error": "La opción de envío seleccionada ya no está disponible. Vuelve a cotizar."}
+            ), 409
+
+        shipping = round(float(matched["total_price"]), 2)
+        shipping_service_name = f"{matched['carrier_name']} — {matched['service_name']}"
+        if not dest_city:
+            dest_city = dest_info["city"]
+        if not dest_state:
+            dest_state = dest_info["state_code"]
 
         total = round(subtotal + shipping, 2)
-        order_code = _generate_order_code(conn)
         now = utc_now()
         provider = "mercadopago" if use_mp else "manual"
 
-        # Reserva atómica para impedir sobreventa / race conditions
+        # Reserva atómica para impedir sobreventa / race conditions y colisiones de order_code
         if conn.in_transaction:
             conn.commit()
         conn.execute("BEGIN IMMEDIATE")
+        order_code = _generate_order_code(conn)
 
         cur = conn.execute(
             """

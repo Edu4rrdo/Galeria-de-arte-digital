@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import os
 import re
+import time
 import uuid
 
 import requests
@@ -239,8 +240,9 @@ def verify_webhook_signature(
     x_request_id: str,
     data_id: str,
     secret: str,
+    tolerance_seconds: int = 600,
 ) -> bool:
-    """Valida el encabezado x-signature HMAC-SHA256 oficial de Mercado Pago."""
+    """Valida el encabezado x-signature HMAC-SHA256 oficial de Mercado Pago con ventana anti-replay."""
     if not secret or not x_signature:
         return False
 
@@ -257,7 +259,12 @@ def verify_webhook_signature(
         elif key == "v1":
             v1 = val
 
-    if not ts or not v1:
+    if not ts or not v1 or not ts.isdigit():
+        return False
+
+    ts_int = int(ts)
+    ts_sec = ts_int / 1000.0 if ts_int > 10_000_000_000 else float(ts_int)
+    if tolerance_seconds > 0 and abs(time.time() - ts_sec) > tolerance_seconds:
         return False
 
     manifest_parts = []

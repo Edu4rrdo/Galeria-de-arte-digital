@@ -933,8 +933,18 @@ export function bindEvents() {
           new_password: newPassword,
         },
       });
-      state.user = res.user;
       state.forgotIdentifier = "";
+      if (res.totp_required) {
+        toast("Contraseña actualizada. Ingresa tu código de verificación 2FA.", "success");
+        showTotpVerifyStep(res.account_label);
+        return;
+      }
+      if (res.totp_setup_required) {
+        toast("Contraseña actualizada. Configura tu verificación en 2 pasos.", "success");
+        showTotpSetupStep(res.qr_data_uri, res.manual_secret, res.account_label);
+        return;
+      }
+      state.user = res.user;
       await completeAuthFlow("Contraseña actualizada. ¡Bienvenido de nuevo!");
     } catch (err) {
       errEl.textContent = err.message;

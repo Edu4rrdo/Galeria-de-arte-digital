@@ -159,6 +159,7 @@ def _build_home_seo(conn, settings: dict, base_url: str) -> dict:
         "initial_artwork_slug": "",
         "meta_pixel_id": meta_id,
         "tiktok_pixel_id": tt_id,
+        "csrf_token": _get_csrf_token(),
     }
 
 
@@ -326,6 +327,7 @@ def artwork_page(artwork_id: str):
         seo_og_image=art_img,
         seo_jsonld=jsonld,
         initial_artwork_slug=art["slug"],
+        csrf_token=_get_csrf_token(),
     )
 
 
@@ -543,11 +545,12 @@ def auth_login():
             session["pending_2fa_uid"] = int(row["id"])
             session["pending_2fa_sv"] = int(row["session_version"] or 1)
             session["pending_2fa_exp"] = int(time.time()) + 600
+            session["pending_2fa_attempts"] = 0
             if is_2fa_enabled:
                 return jsonify({
                     "authenticated": False,
                     "totp_required": True,
-                    "account_label": row["email"],
+                    "account_label": _mask_email(row["email"]),
                     "csrf_token": csrf_token,
                 }), 200
 
@@ -561,7 +564,7 @@ def auth_login():
                 "totp_setup_required": True,
                 "qr_data_uri": qr_data_uri,
                 "manual_secret": format_secret_groups(pending_secret),
-                "account_label": row["email"],
+                "account_label": _mask_email(row["email"]),
                 "csrf_token": csrf_token,
             }), 200
 
@@ -593,7 +596,12 @@ def auth_2fa_verify():
         session.pop("pending_2fa_exp", None)
         session.pop("pending_2fa_sv", None)
         session.pop("pending_2fa_secret", None)
+        session.pop("pending_2fa_attempts", None)
         return jsonify({"error": "Tu sesión de verificación expiró. Inicia sesión nuevamente."}), 401
+
+    limited_uid = _enforce_rate_limit("totp_uid", limit=8, window_seconds=600, key=f"uid:{uid}")
+    if limited_uid:
+        return limited_uid
 
     conn = get_conn()
     try:
@@ -609,7 +617,22 @@ def auth_2fa_verify():
 
         ok, used_recovery = _verify_totp_or_recovery(conn, row, raw_code)
         if not ok:
-            _log_security_event("totp_failed", user_id=row["id"])
+            attempts = int(session.get("pending_2fa_attempts") or 0) + 1
+            _log_security_event("totp_failed", user_id=row["id"], attempts=attempts)
+            if attempts >= 5:
+                session.pop("pending_2fa_uid", None)
+                session.pop("pending_2fa_exp", None)
+                session.pop("pending_2fa_sv", None)
+                session.pop("pending_2fa_secret", None)
+                session.pop("pending_2fa_attempts", None)
+                _log_security_event("totp_lockout", user_id=row["id"])
+                return jsonify(
+                    {
+                        "error": "Demasiados intentos fallidos de verificación 2FA. Inicia sesión nuevamente.",
+                        "csrf_token": _get_csrf_token(),
+                    }
+                ), 429
+            session["pending_2fa_attempts"] = attempts
             return jsonify({"error": "Código inválido o ya utilizado."}), 401
 
         csrf_token = _start_user_session(row["id"], row["session_version"])
@@ -643,10 +666,29 @@ def auth_2fa_setup_confirm():
     pending_secret = str(session.get("pending_2fa_secret") or "")
     if not uid or not pending_secret or int(time.time()) > exp:
         session.clear()
-        return jsonify({"error": "La configuración 2FA expiró. Inicia sesión nuevamente."}), 401
+        return jsonify({"error": "La configuración 2FA expiró. Inicia sesión nuevamente.", "csrf_token": _get_csrf_token()}), 401
+
+    limited_uid = _enforce_rate_limit("totp_uid", limit=8, window_seconds=600, key=f"uid:{uid}")
+    if limited_uid:
+        return limited_uid
 
     matched_step = verify_totp(pending_secret, code, last_step=0)
     if matched_step is None:
+        attempts = int(session.get("pending_2fa_attempts") or 0) + 1
+        if attempts >= 5:
+            session.pop("pending_2fa_uid", None)
+            session.pop("pending_2fa_exp", None)
+            session.pop("pending_2fa_sv", None)
+            session.pop("pending_2fa_secret", None)
+            session.pop("pending_2fa_attempts", None)
+            _log_security_event("totp_lockout", user_id=uid)
+            return jsonify(
+                {
+                    "error": "Demasiados intentos fallidos de verificación 2FA. Inicia sesión nuevamente.",
+                    "csrf_token": _get_csrf_token(),
+                }
+            ), 429
+        session["pending_2fa_attempts"] = attempts
         return jsonify({"error": "El código no coincide. Verifica la hora de tu celular e inténtalo de nuevo."}), 400
 
     conn = get_conn()
@@ -1002,7 +1044,7 @@ def auth_register_resend():
 @public_bp.route("/api/auth/logout", methods=["POST"])
 def auth_logout():
     session.clear()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "csrf_token": _get_csrf_token()})
 
 
 @public_bp.route("/api/auth/password-reset/request", methods=["POST"])
@@ -1167,10 +1209,48 @@ def password_reset_confirm():
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
         conn.commit()
         refreshed = conn.execute(
-            "SELECT id, username, email, full_name, role, is_active, email_verified, session_version, created_at "
+            "SELECT id, username, email, full_name, role, is_active, email_verified, "
+            "session_version, totp_secret, totp_enabled, marketing_opt_in, terms_accepted_at, created_at "
             "FROM users WHERE id = ?",
             (user["id"],),
         ).fetchone()
+        is_2fa_enabled = bool(refreshed["totp_enabled"] and refreshed["totp_secret"])
+        is_2fa_required = refreshed["role"] in ("admin", "owner")
+        if is_2fa_enabled or is_2fa_required:
+            session.clear()
+            session.permanent = True
+            csrf_token = secrets.token_hex(32)
+            session["csrf_token"] = csrf_token
+            session["pending_2fa_uid"] = int(refreshed["id"])
+            session["pending_2fa_sv"] = int(refreshed["session_version"] or 1)
+            session["pending_2fa_exp"] = int(time.time()) + 600
+            session["pending_2fa_attempts"] = 0
+            _log_security_event("password_reset_2fa_pending", user_id=refreshed["id"])
+            if is_2fa_enabled:
+                return jsonify(
+                    {
+                        "authenticated": False,
+                        "totp_required": True,
+                        "account_label": _mask_email(refreshed["email"]),
+                        "csrf_token": csrf_token,
+                    }
+                ), 200
+            pending_secret = generate_totp_secret()
+            session["pending_2fa_secret"] = pending_secret
+            gallery_name = get_setting(conn, "gallery_name", "Galería Galán")
+            uri = build_otpauth_uri(pending_secret, refreshed["email"], issuer=gallery_name)
+            qr_data_uri = build_qr_data_uri(uri)
+            return jsonify(
+                {
+                    "authenticated": False,
+                    "totp_setup_required": True,
+                    "qr_data_uri": qr_data_uri,
+                    "manual_secret": format_secret_groups(pending_secret),
+                    "account_label": _mask_email(refreshed["email"]),
+                    "csrf_token": csrf_token,
+                }
+            ), 200
+
         csrf_token = _start_user_session(refreshed["id"], refreshed["session_version"])
         _log_security_event("password_reset", user_id=refreshed["id"])
         return jsonify({"authenticated": True, "user": _serialize_user(refreshed), "csrf_token": csrf_token}), 200
@@ -1340,6 +1420,9 @@ def account_email_request():
 @public_bp.route("/api/account/email/confirm", methods=["POST"])
 @require_auth
 def account_email_confirm():
+    limited = _enforce_rate_limit("emailchg_confirm", limit=10, window_seconds=900)
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
     field_err = _check_allowed_fields(data, {"code"})
     if field_err:

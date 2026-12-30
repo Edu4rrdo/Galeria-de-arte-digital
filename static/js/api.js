@@ -2,11 +2,34 @@
 
 import { state } from "./state.js";
 
+let csrfBootstrapPromise = null;
+
+async function ensureCsrfToken() {
+  if (state.csrfToken) return state.csrfToken;
+  if (!csrfBootstrapPromise) {
+    csrfBootstrapPromise = fetch("/api/auth/me", { credentials: "same-origin" })
+      .then((r) => r.json().catch(() => ({})))
+      .then((data) => {
+        if (data && typeof data.csrf_token === "string" && data.csrf_token) {
+          state.csrfToken = data.csrf_token;
+        }
+        return state.csrfToken;
+      })
+      .finally(() => {
+        csrfBootstrapPromise = null;
+      });
+  }
+  return csrfBootstrapPromise;
+}
+
 export async function api(url, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const headers = options.headers ? { ...options.headers } : {};
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
     headers["X-Requested-With"] = "XMLHttpRequest";
+    if (!state.csrfToken && !headers["X-CSRF-Token"]) {
+      await ensureCsrfToken().catch(() => {});
+    }
     if (state.csrfToken && !headers["X-CSRF-Token"]) {
       headers["X-CSRF-Token"] = state.csrfToken;
     }

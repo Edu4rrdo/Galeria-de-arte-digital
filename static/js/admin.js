@@ -1,6 +1,6 @@
 /** Panel de Gestión (métricas, obras, papelera 30 días, recorte, certificados PDF, pedidos, guías, promociones y usuarios). */
 
-import { closeModal, esc, fmtMXN, isAdmin, openModal, state, statusLabel, toast } from "./state.js";
+import { closeModal, esc, fmtMXN, isAdmin, openModal, safeUrl, state, statusLabel, toast } from "./state.js";
 import { api } from "./api.js";
 import { applyBranding, fillCategorySelects, loadArtworks, renderArtistIntro, renderRoomTabs, renderSocialLinks } from "./gallery.js";
 import { renderOrderCard } from "./checkout.js";
@@ -184,7 +184,7 @@ export function renderManageTrash() {
       return `
         <div class="trash-card">
           <div class="trash-card-info">
-            <img class="trash-thumb" src="${a.thumb_url}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="64" height="54">
+            <img class="trash-thumb" src="${esc(safeUrl(a.thumb_url))}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="64" height="54">
             <div>
               <strong>${esc(a.title)}</strong>
               <div class="muted" style="font-size:12px">${esc(a.category)} · ${esc(a.dimensions)}</div>
@@ -343,7 +343,7 @@ export function renderManageArtworks() {
       <tr>
         <td>
           <div class="table-art-cell">
-            <img class="table-thumb" src="${a.thumb_url}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="52" height="44">
+            <img class="table-thumb" src="${esc(safeUrl(a.thumb_url))}" alt="${esc(a.title)}" loading="lazy" decoding="async" width="52" height="44">
             <div>
               <strong>${esc(a.title)}</strong>
               <div class="muted" style="font-size:11px">${esc(a.technique)}${a.creation_year ? ` · ${esc(a.creation_year)}` : ""}</div>
@@ -359,7 +359,7 @@ export function renderManageArtworks() {
             ? `<div class="muted" style="font-size:11px">Neto: ${fmtMXN(a.base_price_mxn)}</div>`
             : ""}
         </td>
-        <td><span class="status-badge ${a.status}">${statusLabel(a.status)}</span></td>
+        <td><span class="status-badge ${esc(a.status)}">${esc(statusLabel(a.status))}</span></td>
         <td>${a.featured ? "Sí" : "No"}</td>
         <td>
           <div class="table-actions">

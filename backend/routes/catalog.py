@@ -241,4 +241,21 @@ def serve_media(source: str, filename: str):
 @catalog_bp.route("/media/thumb/<source>/<path:filename>")
 @require_gallery_access
 def serve_thumb(source: str, filename: str):
-    return _send_optimized_variant(source, filename, "thumb")
+    if source not in ("img", "uploads"):
+        return jsonify({"error": "Archivo no encontrado."}), 404
+    fname = os.path.basename(filename)
+    if not fname or fname != filename or "/" in filename or "\\" in filename or "\x00" in filename:
+        return jsonify({"error": "Archivo no encontrado."}), 404
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT deleted_at FROM artworks WHERE image_source = ? AND image_filename = ?",
+            (source, fname),
+        ).fetchall()
+        if rows and all((r["deleted_at"] or "") for r in rows):
+            u = _current_user(conn)
+            if u is None or u["role"] not in ("admin", "owner"):
+                return jsonify({"error": "Archivo no encontrado."}), 404
+    finally:
+        conn.close()
+    return _send_optimized_variant(source, fname, "thumb")

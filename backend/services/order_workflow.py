@@ -51,8 +51,18 @@ def _get_cached_or_live_quotes(origin: dict, dest_zip: str, artworks: list[dict]
         return dest_info, cached[1]
 
     quotes = envia_service.quote_shipping_rates(origin, destination, artworks, insured=insured)
-    if len(_QUOTE_CACHE) > 200:
-        _QUOTE_CACHE.clear()
+    if len(_QUOTE_CACHE) >= 200:
+        expired_keys = [
+            k for k, (ts, _) in _QUOTE_CACHE.items() if (now_ts - ts) >= _QUOTE_CACHE_TTL_SECONDS
+        ]
+        for ek in expired_keys:
+            _QUOTE_CACHE.pop(ek, None)
+        if len(_QUOTE_CACHE) >= 200:
+            oldest_keys = [
+                k for k, _ in sorted(_QUOTE_CACHE.items(), key=lambda kv: kv[1][0])[:50]
+            ]
+            for ok_key in oldest_keys:
+                _QUOTE_CACHE.pop(ok_key, None)
     _QUOTE_CACHE[cache_key] = (now_ts, quotes)
     return dest_info, quotes
 
@@ -145,93 +155,120 @@ def _apply_mp_order_to_order(conn, mp_order_data: dict) -> tuple[dict | None, st
     if not order_code:
         return None, "Orden MP sin external_reference."
 
-    order = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
-    if order is None:
-        return None, f"Pedido no encontrado: {order_code}"
-
     mp_order_id = str(mp_order_data.get("id") or "").strip()
     mp_status = str(mp_order_data.get("status") or "").strip().lower()
     mp_detail = str(mp_order_data.get("status_detail") or "").strip().lower()
     currency_id = str(mp_order_data.get("currency") or mp_order_data.get("currency_id") or "").strip().upper()
+    country_code = str(mp_order_data.get("country_code") or "").strip().upper()
 
     try:
         tx_amount = float(mp_order_data.get("total_amount") or 0)
     except (TypeError, ValueError):
         tx_amount = 0.0
 
-    # Extraer el primer ID de pago dentro de transactions.payments si viene incluido
+    # Extraer el primer ID de pago y moneda dentro de transactions.payments si viene incluido
     mp_payment_id = ""
     txs = mp_order_data.get("transactions") or {}
     if isinstance(txs, dict):
         payments = txs.get("payments") or []
         if isinstance(payments, list) and payments and isinstance(payments[0], dict):
             mp_payment_id = str(payments[0].get("id") or "").strip()
+            if not currency_id:
+                currency_id = str(
+                    payments[0].get("currency_id") or payments[0].get("currency") or ""
+                ).strip().upper()
 
     # Seguridad: validar moneda y monto exacto antes de confirmar una compra
     if mp_status == "processed" and mp_detail != "refunded":
-        if currency_id and currency_id != "MXN":
-            return None, f"Moneda inválida en orden {mp_order_id}: {currency_id}"
-        if abs(tx_amount - float(order["total_mxn"])) > 0.05:
-            return None, f"Monto no coincide en orden {mp_order_id}: {tx_amount} vs {order['total_mxn']}"
+        if currency_id:
+            if currency_id != "MXN":
+                return None, f"Moneda inválida en orden {mp_order_id}: {currency_id}"
+        elif country_code:
+            if country_code not in ("MEX", "MX"):
+                return None, f"País inválido en orden {mp_order_id}: {country_code}"
+        else:
+            return None, f"Moneda ausente en orden {mp_order_id}"
 
-    prev_payment_status = str(order["payment_status"] or "").strip().lower()
-    payment_status, order_status, artwork_status = mp_service.map_mp_order_status(mp_status, mp_detail)
-    # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
-    if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
-        order_status = order["status"]
+    payment_status, base_order_status, artwork_status = mp_service.map_mp_order_status(mp_status, mp_detail)
     now = utc_now()
-    paid_at = order["paid_at"] or (now if (mp_status == "processed" and mp_detail != "refunded") else "")
 
-    conn.execute(
-        """
-        UPDATE orders
-           SET payment_provider = 'mercadopago',
-               payment_status = ?,
-               status = ?,
-               mp_preference_id = ?,
-               mp_payment_id = ?,
-               paid_at = ?
-         WHERE id = ?
-        """,
-        (
-            payment_status,
-            order_status,
-            mp_order_id or order["mp_preference_id"],
-            mp_payment_id or order["mp_payment_id"] or mp_order_id,
-            paid_at,
-            order["id"],
-        ),
-    )
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        order = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
+        if order is None:
+            conn.commit()
+            return None, f"Pedido no encontrado: {order_code}"
 
-    items = conn.execute(
-        "SELECT artwork_id FROM order_items WHERE order_id = ? AND artwork_id IS NOT NULL",
-        (order["id"],),
-    ).fetchall()
-    artwork_ids = [r["artwork_id"] for r in items]
-    if artwork_ids:
-        placeholders = ",".join("?" for _ in artwork_ids)
+        if mp_status == "processed" and mp_detail != "refunded":
+            if abs(tx_amount - float(order["total_mxn"])) > 0.05:
+                conn.commit()
+                return None, f"Monto no coincide en orden {mp_order_id}: {tx_amount} vs {order['total_mxn']}"
+
+        prev_payment_status = str(order["payment_status"] or "").strip().lower()
+        order_status = base_order_status
+        # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
+        if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
+            order_status = order["status"]
+        paid_at = order["paid_at"] or (now if (mp_status == "processed" and mp_detail != "refunded") else "")
+
         conn.execute(
-            f"UPDATE artworks SET status = ?, updated_at = ? WHERE id IN ({placeholders})",
-            [artwork_status, now, *artwork_ids],
+            """
+            UPDATE orders
+               SET payment_provider = 'mercadopago',
+                   payment_status = ?,
+                   status = ?,
+                   mp_preference_id = ?,
+                   mp_payment_id = ?,
+                   paid_at = ?
+             WHERE id = ?
+            """,
+            (
+                payment_status,
+                order_status,
+                mp_order_id or order["mp_preference_id"],
+                mp_payment_id or order["mp_payment_id"] or mp_order_id,
+                paid_at,
+                order["id"],
+            ),
         )
 
-    conn.commit()
-    _handle_mp_label_automation(conn, order["id"], payment_status)
-    updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone()
+        items = conn.execute(
+            "SELECT artwork_id FROM order_items WHERE order_id = ? AND artwork_id IS NOT NULL",
+            (order["id"],),
+        ).fetchall()
+        artwork_ids = [r["artwork_id"] for r in items]
+        if artwork_ids:
+            placeholders = ",".join("?" for _ in artwork_ids)
+            conn.execute(
+                f"UPDATE artworks SET status = ?, updated_at = ? WHERE id IN ({placeholders})",
+                [artwork_status, now, *artwork_ids],
+            )
+
+        order_id = order["id"]
+        newly_approved = payment_status == "aprobado" and prev_payment_status != "aprobado"
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    _handle_mp_label_automation(conn, order_id, payment_status)
+    updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     serialized = _serialize_order(conn, updated)
-    if payment_status == "aprobado" and prev_payment_status != "aprobado":
+    if newly_approved:
         _notify_owner_order(conn, serialized, event="paid")
     return serialized, "ok"
 
 
 def _generate_label_for_order(conn, order_id: int, mark_shipped: bool = True) -> tuple[dict, dict, bool]:
-    """Genera y guarda la guía PDF en Envia.com de forma idempotente."""
+    """Genera y guarda la guía PDF en Envia.com de forma atómica e idempotente."""
     order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     if order is None:
         raise LookupError("Pedido no encontrado.")
     keys = order.keys()
     cur_label_status = order["label_status"] if "label_status" in keys else ""
-    if order["label_url"] and cur_label_status != "cancelada":
+    if (order["label_url"] and cur_label_status != "cancelada") or cur_label_status == "generando":
         return _serialize_order(conn, order), {}, True
 
     carrier = str(order["shipping_carrier"] or "").strip()
@@ -274,15 +311,45 @@ def _generate_label_for_order(conn, order_id: int, mark_shipped: bool = True) ->
         "postal_code": dest_cp,
     }
 
-    label_info = envia_service.generate_shipping_label(
-        origin=origin,
-        destination=destination,
-        artworks=artworks,
-        carrier=carrier,
-        service=service,
-        insured=bool(order["shipping_insured"]),
-        comments=f"Pedido {order['order_code']} — Obra de arte frágil",
-    )
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        locked_order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        if locked_order is None:
+            conn.commit()
+            raise LookupError("Pedido no encontrado.")
+        l_keys = locked_order.keys()
+        l_status = locked_order["label_status"] if "label_status" in l_keys else ""
+        if (locked_order["label_url"] and l_status != "cancelada") or l_status == "generando":
+            conn.commit()
+            return _serialize_order(conn, locked_order), {}, True
+        conn.execute(
+            "UPDATE orders SET label_status = 'generando', label_error = '' WHERE id = ?",
+            (order_id,),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    try:
+        label_info = envia_service.generate_shipping_label(
+            origin=origin,
+            destination=destination,
+            artworks=artworks,
+            carrier=carrier,
+            service=service,
+            insured=bool(order["shipping_insured"]),
+            comments=f"Pedido {order['order_code']} — Obra de arte frágil",
+        )
+    except Exception as exc:
+        conn.execute(
+            "UPDATE orders SET label_status = 'error', label_error = ? WHERE id = ? AND label_url = ''",
+            (str(exc)[:240], order_id),
+        )
+        conn.commit()
+        raise
 
     now = utc_now()
     if mark_shipped:
@@ -409,10 +476,6 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
     if not order_code:
         return None, "Pago sin external_reference."
 
-    order = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
-    if order is None:
-        return None, f"Pedido no encontrado: {order_code}"
-
     mp_status = str(payment_data.get("status") or "").strip().lower()
     currency_id = str(payment_data.get("currency_id") or "").strip().upper()
     mp_payment_id = str(payment_data.get("id") or "").strip()
@@ -424,49 +487,69 @@ def _apply_mp_payment_to_order(conn, payment_data: dict) -> tuple[dict | None, s
 
     # Seguridad: no aprobar si la moneda o el monto no coinciden con la orden real en BD.
     if mp_status == "approved":
-        if currency_id and currency_id != "MXN":
-            return None, f"Moneda inválida en pago {mp_payment_id}: {currency_id}"
-        if abs(tx_amount - float(order["total_mxn"])) > 0.05:
-            return None, f"Monto no coincide en pago {mp_payment_id}: {tx_amount} vs {order['total_mxn']}"
+        if currency_id != "MXN":
+            return None, f"Moneda inválida en pago {mp_payment_id}: {currency_id or 'ausente'}"
 
-    prev_payment_status = str(order["payment_status"] or "").strip().lower()
-    payment_status, order_status, artwork_status = mp_service.map_mp_status(mp_status)
-    # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
-    if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
-        order_status = order["status"]
+    payment_status, base_order_status, artwork_status = mp_service.map_mp_status(mp_status)
     now = utc_now()
-    paid_at = order["paid_at"] or (now if mp_status == "approved" else "")
 
-    conn.execute(
-        """
-        UPDATE orders
-           SET payment_provider = 'mercadopago',
-               payment_status = ?,
-               status = ?,
-               mp_payment_id = ?,
-               paid_at = ?
-         WHERE id = ?
-        """,
-        (payment_status, order_status, mp_payment_id or order["mp_payment_id"], paid_at, order["id"]),
-    )
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        order = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
+        if order is None:
+            conn.commit()
+            return None, f"Pedido no encontrado: {order_code}"
 
-    items = conn.execute(
-        "SELECT artwork_id FROM order_items WHERE order_id = ? AND artwork_id IS NOT NULL",
-        (order["id"],),
-    ).fetchall()
-    artwork_ids = [r["artwork_id"] for r in items]
-    if artwork_ids:
-        placeholders = ",".join("?" for _ in artwork_ids)
+        if mp_status == "approved":
+            if abs(tx_amount - float(order["total_mxn"])) > 0.05:
+                conn.commit()
+                return None, f"Monto no coincide en pago {mp_payment_id}: {tx_amount} vs {order['total_mxn']}"
+
+        prev_payment_status = str(order["payment_status"] or "").strip().lower()
+        order_status = base_order_status
+        # Idempotencia: no degradar pedidos ya enviados/entregados cuando llega un webhook repetido.
+        if order["status"] in ("enviado", "entregado") and order_status == "confirmado":
+            order_status = order["status"]
+        paid_at = order["paid_at"] or (now if mp_status == "approved" else "")
+
         conn.execute(
-            f"UPDATE artworks SET status = ?, updated_at = ? WHERE id IN ({placeholders})",
-            [artwork_status, now, *artwork_ids],
+            """
+            UPDATE orders
+               SET payment_provider = 'mercadopago',
+                   payment_status = ?,
+                   status = ?,
+                   mp_payment_id = ?,
+                   paid_at = ?
+             WHERE id = ?
+            """,
+            (payment_status, order_status, mp_payment_id or order["mp_payment_id"], paid_at, order["id"]),
         )
 
-    conn.commit()
-    _handle_mp_label_automation(conn, order["id"], payment_status)
-    updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone()
+        items = conn.execute(
+            "SELECT artwork_id FROM order_items WHERE order_id = ? AND artwork_id IS NOT NULL",
+            (order["id"],),
+        ).fetchall()
+        artwork_ids = [r["artwork_id"] for r in items]
+        if artwork_ids:
+            placeholders = ",".join("?" for _ in artwork_ids)
+            conn.execute(
+                f"UPDATE artworks SET status = ?, updated_at = ? WHERE id IN ({placeholders})",
+                [artwork_status, now, *artwork_ids],
+            )
+
+        order_id = order["id"]
+        newly_approved = payment_status == "aprobado" and prev_payment_status != "aprobado"
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    _handle_mp_label_automation(conn, order_id, payment_status)
+    updated = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     serialized = _serialize_order(conn, updated)
-    if payment_status == "aprobado" and prev_payment_status != "aprobado":
+    if newly_approved:
         _notify_owner_order(conn, serialized, event="paid")
     return serialized, "ok"
 

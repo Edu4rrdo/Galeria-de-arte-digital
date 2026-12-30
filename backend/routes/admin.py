@@ -41,6 +41,7 @@ from backend.core import (
     _parse_utc,
     _resolve_app_base_url,
     _resolve_media_path,
+    _safe_remove_upload,
     _save_uploaded_image,
     _serialize_artist,
     _serialize_artwork,
@@ -161,7 +162,7 @@ def manage_dashboard():
 def detect_artwork_crop():
     limited = _enforce_rate_limit(
         "manage_detect_crop",
-        limit=40,
+        limit=15,
         window_seconds=60,
         key=str(session.get("user_id") or _client_ip()),
     )
@@ -202,8 +203,35 @@ def detect_artwork_crop():
 @admin_bp.route("/api/manage/artworks", methods=["POST"])
 @require_roles("admin", "owner")
 def create_artwork():
+    limited = _enforce_rate_limit(
+        "manage_art_create",
+        limit=20,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
     is_multipart = request.content_type and "multipart/form-data" in request.content_type
     data = request.form if is_multipart else (request.get_json(silent=True) or {})
+    field_err = _check_allowed_fields(
+        dict(data),
+        {
+            "title",
+            "artist",
+            "dimensions",
+            "category",
+            "technique",
+            "creation_year",
+            "description",
+            "price_mxn",
+            "status",
+            "featured",
+            "auto_crop",
+            "crop_corners",
+        },
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
 
     title = str(data.get("title", "")).strip()
     artist = str(data.get("artist", ARTIST_DEFAULT)).strip() or ARTIST_DEFAULT
@@ -213,6 +241,9 @@ def create_artwork():
     description = str(data.get("description", "")).strip()
     status = str(data.get("status", "disponible")).strip()
     featured = 1 if _parse_bool(data.get("featured", False)) else 0
+
+    if len(title) > 160 or len(artist) > 120 or len(dimensions) > 120 or len(category) > 60 or len(technique) > 120 or len(description) > 3000:
+        return jsonify({"error": "Uno o más campos exceden la longitud máxima permitida."}), 400
 
     try:
         creation_year = _clean_creation_year(data.get("creation_year", ""))
@@ -309,8 +340,35 @@ def create_artwork():
 @admin_bp.route("/api/manage/artworks/<int:artwork_id>", methods=["PUT"])
 @require_roles("admin", "owner")
 def update_artwork(artwork_id: int):
+    limited = _enforce_rate_limit(
+        "manage_art_update",
+        limit=30,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
     is_multipart = request.content_type and "multipart/form-data" in request.content_type
     data = request.form if is_multipart else (request.get_json(silent=True) or {})
+    field_err = _check_allowed_fields(
+        dict(data),
+        {
+            "title",
+            "artist",
+            "dimensions",
+            "category",
+            "technique",
+            "creation_year",
+            "description",
+            "price_mxn",
+            "status",
+            "featured",
+            "auto_crop",
+            "crop_corners",
+        },
+    )
+    if field_err:
+        return jsonify({"error": field_err}), 400
 
     conn = get_conn()
     try:
@@ -325,6 +383,8 @@ def update_artwork(artwork_id: int):
         technique = str(data.get("technique", existing["technique"])).strip()
         description = str(data.get("description", existing["description"])).strip()
         status = str(data.get("status", existing["status"])).strip()
+        if len(title) > 160 or len(artist) > 120 or len(dimensions) > 120 or len(category) > 60 or len(technique) > 120 or len(description) > 3000:
+            return jsonify({"error": "Uno o más campos exceden la longitud máxima permitida."}), 400
         featured = (
             (1 if _parse_bool(data["featured"]) else 0)
             if "featured" in data
@@ -355,7 +415,7 @@ def update_artwork(artwork_id: int):
 
         image_source = existing["image_source"]
         image_filename = existing["image_filename"]
-        old_upload = None
+        old_upload_name = None
 
         image_file = request.files.get("image") if is_multipart else None
         if image_file and image_file.filename:
@@ -373,7 +433,7 @@ def update_artwork(artwork_id: int):
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
             if image_source == "uploads":
-                old_upload = os.path.join(core.UPLOADS_DIR, image_filename)
+                old_upload_name = image_filename
             image_source = "uploads"
             image_filename = saved
 
@@ -405,11 +465,8 @@ def update_artwork(artwork_id: int):
         )
         conn.commit()
 
-        if old_upload and os.path.isfile(old_upload):
-            try:
-                os.remove(old_upload)
-            except OSError:
-                pass
+        if old_upload_name:
+            _safe_remove_upload(old_upload_name)
 
         row = conn.execute("SELECT * FROM artworks WHERE id = ?", (artwork_id,)).fetchone()
         return jsonify(
@@ -478,7 +535,7 @@ def download_artwork_certificate_pdf(artwork_id: int):
         settings = get_settings(conn)
         image_path = _resolve_media_path(row["image_source"], row["image_filename"])
         slug = (row["slug"] or f"obra-{artwork_id}").strip()
-        base_url = request.url_root.rstrip("/")
+        base_url = _resolve_app_base_url()
         public_url = f"{base_url}/obra/{slug}" if row["slug"] else f"{base_url}/"
 
         artwork_dict = dict(row)
@@ -623,14 +680,7 @@ def delete_artwork_permanent(artwork_id: int):
         conn.commit()
 
         if existing["image_source"] == "uploads" and existing["image_filename"]:
-            fname = os.path.basename(str(existing["image_filename"]))
-            if fname:
-                path = os.path.join(core.UPLOADS_DIR, fname)
-                if os.path.isfile(path):
-                    try:
-                        os.remove(path)
-                    except OSError:
-                        pass
+            _safe_remove_upload(existing["image_filename"])
         _log_security_event(
             "artwork_deleted_permanent",
             user_id=session.get("user_id"),
@@ -1166,12 +1216,20 @@ def manage_delete_promotion(sub_id: int):
 @admin_bp.route("/api/manage/artist-photo", methods=["POST"])
 @require_roles("admin", "owner")
 def upload_artist_photo():
+    limited = _enforce_rate_limit(
+        "manage_artist_photo",
+        limit=10,
+        window_seconds=60,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
     image_file = request.files.get("photo") or request.files.get("image")
     if image_file is None or not image_file.filename:
         return jsonify({"error": "Selecciona una imagen para el retrato del artista."}), 400
 
     try:
-        saved_filename = _save_uploaded_image(image_file)
+        saved_filename = _save_uploaded_image(image_file, auto_crop=False)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -1185,12 +1243,7 @@ def upload_artist_photo():
         )
         conn.commit()
         if old_filename and old_filename != saved_filename:
-            old_path = os.path.join(core.UPLOADS_DIR, old_filename)
-            if os.path.isfile(old_path):
-                try:
-                    os.remove(old_path)
-                except OSError:
-                    pass
+            _safe_remove_upload(old_filename)
         settings = get_settings(conn)
         return jsonify({"artist": _serialize_artist(settings)})
     finally:
@@ -1214,7 +1267,18 @@ def list_users():
 @admin_bp.route("/api/admin/users", methods=["POST"])
 @require_roles("admin")
 def create_user():
+    limited = _enforce_rate_limit(
+        "admin_user_create",
+        limit=15,
+        window_seconds=300,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"username", "email", "full_name", "role", "password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     username = str(data.get("username", "")).strip().lower()
     email = str(data.get("email", "")).strip().lower()
     full_name = str(data.get("full_name", "")).strip()
@@ -1225,8 +1289,8 @@ def create_user():
         return jsonify({"error": "Usuario inválido (3-32 caracteres)."}), 400
     if not _clean_email(email):
         return jsonify({"error": "Correo inválido."}), 400
-    if len(full_name) < 2:
-        return jsonify({"error": "Ingresa el nombre completo."}), 400
+    if len(full_name) < 2 or len(full_name) > 80:
+        return jsonify({"error": "Ingresa un nombre completo válido (2-80 caracteres)."}), 400
     if role not in VALID_ROLES:
         return jsonify({"error": "Rol inválido."}), 400
     if len(password) < 8:
@@ -1262,7 +1326,18 @@ def create_user():
 @admin_bp.route("/api/admin/users/<int:user_id>", methods=["PATCH"])
 @require_roles("admin")
 def update_user(user_id: int):
+    limited = _enforce_rate_limit(
+        "admin_user_update",
+        limit=20,
+        window_seconds=300,
+        key=str(session.get("user_id") or _client_ip()),
+    )
+    if limited:
+        return limited
     data = request.get_json(silent=True) or {}
+    field_err = _check_allowed_fields(data, {"full_name", "role", "is_active", "password"})
+    if field_err:
+        return jsonify({"error": field_err}), 400
     conn = get_conn()
     try:
         me = _current_user(conn)
@@ -1283,6 +1358,8 @@ def update_user(user_id: int):
             else target["is_active"]
         )
         new_name = str(data.get("full_name", target["full_name"])).strip() or target["full_name"]
+        if len(new_name) > 80:
+            return jsonify({"error": "El nombre completo no puede exceder 80 caracteres."}), 400
 
         if target["id"] == me["id"]:
             if not new_active:
@@ -1290,10 +1367,12 @@ def update_user(user_id: int):
             if new_role != "admin":
                 return jsonify({"error": "No puedes quitar tu propio rol de administrador."}), 400
 
+        pw_changed = False
         if "password" in data and str(data["password"]).strip():
             new_pw = str(data["password"])
             if len(new_pw) < 8:
                 return jsonify({"error": "La nueva contraseña debe tener al menos 8 caracteres."}), 400
+            pw_changed = True
             conn.execute(
                 "UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
                 (generate_password_hash(new_pw, method="scrypt"), user_id),
@@ -1310,6 +1389,9 @@ def update_user(user_id: int):
                 "UPDATE users SET full_name = ?, role = ?, is_active = ? WHERE id = ?",
                 (new_name, new_role, new_active, user_id),
             )
+        if pw_changed or bump_sv:
+            conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM email_change_requests WHERE user_id = ?", (user_id,))
         conn.commit()
         if target["id"] == me["id"]:
             my_sv = conn.execute("SELECT session_version FROM users WHERE id = ?", (me["id"],)).fetchone()["session_version"]

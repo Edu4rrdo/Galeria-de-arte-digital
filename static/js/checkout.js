@@ -1,6 +1,6 @@
 /** Cotización de envíos Envia.com, checkout y retorno de Mercado Pago, historial de pedidos y reclamos 48h. */
 
-import { MP_METHOD, esc, fmtMXN, hooks, openModal, saveCart, state, toast } from "./state.js";
+import { MP_METHOD, esc, fmtMXN, hooks, openModal, safeUrl, saveCart, state, toast } from "./state.js";
 import { api } from "./api.js";
 import { loadArtworks } from "./gallery.js";
 import { getSelectedAddress, renderCart } from "./cart.js";
@@ -299,7 +299,7 @@ export function renderOrderCard(order, allowManage) {
       <div class="order-card-head">
         <div>
           <span class="order-code">${esc(order.order_code)}</span>
-          <span class="status-badge ${order.status}">${order.status}</span>
+          <span class="status-badge ${esc(order.status)}">${esc(order.status)}</span>
           ${
             isMp
               ? `<span class="payment-pill ${esc(order.payment_status || "pendiente")}">MP · ${esc(payLabel)}</span>`
@@ -331,7 +331,7 @@ export function renderOrderCard(order, allowManage) {
           ${
             allowManage
               ? `<select class="toolbar-input" style="width:auto;padding:6px 10px" data-order-status="${order.id}">
-                  ${statusOptions.map((s) => `<option value="${s}" ${s === order.status ? "selected" : ""}>${s}</option>`).join("")}
+                  ${statusOptions.map((s) => `<option value="${esc(s)}" ${s === order.status ? "selected" : ""}>${esc(s)}</option>`).join("")}
                  </select>`
               : ""
           }
@@ -367,8 +367,8 @@ export function renderOrderCard(order, allowManage) {
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 ${allowManage && order.tracking_number && hasActiveLabel && order.status !== "cancelado" ? `<button type="button" class="btn btn-outline btn-sm" data-sync-track="${order.id}">Sincronizar rastreo</button>` : ""}
-                ${order.track_url && hasActiveLabel ? `<a class="btn btn-outline btn-sm" href="${esc(order.track_url)}" target="_blank" rel="noopener noreferrer">Rastrear envío</a>` : ""}
-                ${allowManage && hasActiveLabel ? `<a class="btn btn-gold btn-sm" href="${esc(order.label_url)}" target="_blank" rel="noopener noreferrer">Descargar guía PDF</a>` : ""}
+                ${order.track_url && hasActiveLabel ? `<a class="btn btn-outline btn-sm" href="${esc(safeUrl(order.track_url))}" target="_blank" rel="noopener noreferrer">Rastrear envío</a>` : ""}
+                ${allowManage && hasActiveLabel ? `<a class="btn btn-gold btn-sm" href="${esc(safeUrl(order.label_url))}" target="_blank" rel="noopener noreferrer">Descargar guía PDF</a>` : ""}
                 ${allowManage && hasActiveLabel ? `<button class="btn btn-danger btn-sm" data-cancel-label="${order.id}" data-cancel-code="${esc(order.order_code)}">Cancelar guía</button>` : ""}
               </div>
              </div>`
@@ -399,12 +399,12 @@ export function renderOrderClaimSection(order, allowManage) {
       .map(
         (p, i) => `
         <div class="claim-photo-card">
-          <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Abrir evidencia ${i + 1}">
-            <img src="${esc(p.url)}" alt="Evidencia ${i + 1}" loading="lazy">
+          <a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer" title="Abrir evidencia ${i + 1}">
+            <img src="${esc(safeUrl(p.url))}" alt="Evidencia ${i + 1}" loading="lazy">
           </a>
           ${
             allowManage
-              ? `<a class="btn btn-outline btn-xs" href="${esc(p.url)}?download=1">Descargar</a>`
+              ? `<a class="btn btn-outline btn-xs" href="${esc(safeUrl(p.url))}?download=1">Descargar</a>`
               : ""
           }
         </div>`

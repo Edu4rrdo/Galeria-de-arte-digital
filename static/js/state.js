@@ -41,7 +41,7 @@ export const state = {
   shippingRates: [],
   selectedRate: null,
   lastQuotedKey: "",
-  csrfToken: "",
+  csrfToken: typeof document !== "undefined" ? (document.body?.dataset?.csrfToken || "") : "",
   pendingVerifyEmail: "",
   resendTimer: null,
   resendCountdown: 0,
@@ -137,6 +137,21 @@ export function esc(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+export function safeUrl(raw) {
+  const val = String(raw ?? "").trim();
+  if (!val) return "#";
+  if (val.startsWith("/") && !val.startsWith("//")) return val;
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.href;
+    }
+  } catch {
+    return "#";
+  }
+  return "#";
 }
 
 export function toast(message, type = "info") {

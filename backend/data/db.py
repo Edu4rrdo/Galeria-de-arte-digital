@@ -125,7 +125,16 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
             (username, email, full_name, role, password_hash, now),
         )
     else:
-        # Sincroniza rol, usuario y correo (si no colisionan con otro usuario), nombre, estado activo y contraseña.
+        sync_env = os.environ.get("SYNC_ENV_ACCOUNTS", "false").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "si",
+            "sí",
+        )
+        if not sync_env:
+            return
+        # Sincroniza explícitamente desde .env cuando SYNC_ENV_ACCOUNTS=true.
         username_conflict = conn.execute(
             "SELECT id FROM users WHERE LOWER(username) = ? AND id != ?",
             (username, existing["id"]),
@@ -135,7 +144,13 @@ def _seed_env_account(conn: sqlite3.Connection, role: str, prefix: str) -> None:
             (email, existing["id"]),
         ).fetchone()
 
-        updates = ["role = ?", "full_name = ?", "password_hash = ?", "is_active = 1"]
+        updates = [
+            "role = ?",
+            "full_name = ?",
+            "password_hash = ?",
+            "is_active = 1",
+            "session_version = session_version + 1",
+        ]
         params = [role, full_name, password_hash]
 
         if username_conflict is None:
@@ -298,10 +313,17 @@ def purge_expired_artworks(
     for row in expired:
         conn.execute("DELETE FROM artworks WHERE id = ?", (row["id"],))
         if uploads_dir and row["image_source"] == "uploads" and row["image_filename"]:
-            fname = os.path.basename(str(row["image_filename"]))
-            if fname:
-                path = os.path.join(uploads_dir, fname)
-                if os.path.isfile(path):
+            raw_fname = str(row["image_filename"]).strip()
+            if (
+                raw_fname
+                and "/" not in raw_fname
+                and "\\" not in raw_fname
+                and "\x00" not in raw_fname
+                and os.path.basename(raw_fname) == raw_fname
+            ):
+                real_base = os.path.realpath(uploads_dir)
+                path = os.path.realpath(os.path.join(uploads_dir, raw_fname))
+                if path.startswith(real_base + os.sep) and os.path.isfile(path):
                     try:
                         os.remove(path)
                     except OSError:
@@ -676,6 +698,14 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_damage_claims_status
                 ON damage_claims (status, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS rate_limit_hits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                store_key TEXT NOT NULL,
+                hit_ts REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_rate_limit_key_ts
+                ON rate_limit_hits (store_key, hit_ts);
             """
         )
 

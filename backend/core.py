@@ -101,22 +101,57 @@ def _log_security_event(event: str, **fields) -> None:
 
 
 def _check_rate_limit(bucket: str, key: str, limit: int, window_seconds: int) -> tuple[bool, int]:
-    now = time.monotonic()
+    now = time.time()
     cutoff = now - window_seconds
-    store_key = f"{bucket}:{key}"
-    with _RATE_LIMIT_LOCK:
-        if len(_RATE_LIMIT_STORE) > 5000:
-            stale_keys = [k for k, vals in _RATE_LIMIT_STORE.items() if not vals or vals[-1] <= cutoff]
-            for sk in stale_keys:
-                _RATE_LIMIT_STORE.pop(sk, None)
-        hits = [ts for ts in _RATE_LIMIT_STORE.get(store_key, []) if ts > cutoff]
-        if len(hits) >= limit:
-            retry_after = max(1, int(hits[0] + window_seconds - now) + 1)
-            _RATE_LIMIT_STORE[store_key] = hits
+    store_key = f"{bucket}:{key}"[:160]
+    conn = None
+    try:
+        conn = get_conn()
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "DELETE FROM rate_limit_hits WHERE store_key = ? AND hit_ts <= ?",
+            (store_key, cutoff),
+        )
+        if secrets.randbelow(64) == 0:
+            conn.execute("DELETE FROM rate_limit_hits WHERE hit_ts <= ?", (now - 3600,))
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt, MIN(hit_ts) AS oldest FROM rate_limit_hits WHERE store_key = ?",
+            (store_key,),
+        ).fetchone()
+        cnt = int(row["cnt"] or 0) if row is not None else 0
+        if cnt >= limit:
+            oldest = float(row["oldest"] or now)
+            retry_after = max(1, int(oldest + window_seconds - now) + 1)
+            conn.commit()
             return False, retry_after
-        hits.append(now)
-        _RATE_LIMIT_STORE[store_key] = hits
+        conn.execute(
+            "INSERT INTO rate_limit_hits (store_key, hit_ts) VALUES (?, ?)",
+            (store_key, now),
+        )
+        conn.commit()
         return True, 0
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        with _RATE_LIMIT_LOCK:
+            if len(_RATE_LIMIT_STORE) > 5000:
+                stale_keys = [k for k, vals in _RATE_LIMIT_STORE.items() if not vals or vals[-1] <= cutoff]
+                for sk in stale_keys:
+                    _RATE_LIMIT_STORE.pop(sk, None)
+            hits = [ts for ts in _RATE_LIMIT_STORE.get(store_key, []) if ts > cutoff]
+            if len(hits) >= limit:
+                retry_after = max(1, int(hits[0] + window_seconds - now) + 1)
+                _RATE_LIMIT_STORE[store_key] = hits
+                return False, retry_after
+            hits.append(now)
+            _RATE_LIMIT_STORE[store_key] = hits
+            return True, 0
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _rate_limit_response(bucket: str, retry_after: int):
@@ -362,7 +397,14 @@ def _current_user(conn=None):
             session.clear()
             return None
         sess_ver = session.get("sv")
-        if sess_ver is not None and int(sess_ver) != int(row["session_version"] or 1):
+        if sess_ver is None:
+            session.clear()
+            return None
+        try:
+            if int(sess_ver) != int(row["session_version"] or 1):
+                session.clear()
+                return None
+        except (TypeError, ValueError):
             session.clear()
             return None
         return row
@@ -795,9 +837,35 @@ def _clean_social_url(value: str) -> str:
     url = str(value or "").strip()[:300]
     if not url:
         return ""
-    if not re.match(r"^https?://[^\s]+$", url, re.IGNORECASE):
-        raise ValueError("El enlace de red social debe comenzar con https:// o http://")
+    if re.search(r'[\s<>"\'\x00-\x1f]', url):
+        raise ValueError("El enlace de red social contiene caracteres no válidos.")
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ("https", "http") or not parsed.netloc or "." not in parsed.netloc:
+        raise ValueError("El enlace de red social debe ser una URL válida (https:// o http://).")
     return url
+
+
+def _safe_remove_upload(filename: str) -> bool:
+    """Elimina de forma segura un archivo confinado estrictamente dentro de UPLOADS_DIR."""
+    fname = str(filename or "").strip()
+    if (
+        not fname
+        or fname in (".", "..")
+        or "/" in fname
+        or "\\" in fname
+        or "\x00" in fname
+        or os.path.basename(fname) != fname
+    ):
+        return False
+    real_base = os.path.realpath(UPLOADS_DIR)
+    real_target = os.path.realpath(os.path.join(UPLOADS_DIR, fname))
+    if not real_target.startswith(real_base + os.sep) or not os.path.isfile(real_target):
+        return False
+    try:
+        os.remove(real_target)
+        return True
+    except OSError:
+        return False
 
 
 def _resolve_app_base_url() -> str:

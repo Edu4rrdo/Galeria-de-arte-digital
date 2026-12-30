@@ -5,7 +5,7 @@ import math
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 FULL_QUAD = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
 _DETECT_MAX_SIDE = 800
@@ -137,6 +137,8 @@ def _to_rgb_array(im: Image.Image) -> np.ndarray:
 
 
 def _prepare_detect_bgr(im: Image.Image) -> tuple[np.ndarray, int, int]:
+    if max(im.size) > 3200:
+        im = ImageOps.contain(im, (3200, 3200), Image.Resampling.LANCZOS)
     orig_w, orig_h = im.size
     rgb = _to_rgb_array(im)
     scale = min(1.0, _DETECT_MAX_SIDE / float(max(orig_w, orig_h, 1)))
@@ -609,6 +611,8 @@ def warp_artwork_quad(
     ) and np.all((pts[:, 1] <= 0.01) | (pts[:, 1] >= 0.99)):
         return im
 
+    if max(im.size) > 3200:
+        im = ImageOps.contain(im, (3200, 3200), Image.Resampling.LANCZOS)
     orig_w, orig_h = im.size
     rgb = _to_rgb_array(im)
     src = pts * np.array([float(orig_w), float(orig_h)], dtype=np.float32)
