@@ -1,6 +1,6 @@
 /** Identidad visual, sala virtual museográfica, catálogo con filtros, favoritos, escala en sala y visor con zoom. */
 
-import { esc, fmtMXN, hooks, openModal, safeUrl, state, statusLabel, toast, updateCartBadge } from "./state.js";
+import { esc, fmtMXN, fmtMXNHtml, hooks, openModal, safeUrl, state, statusLabel, toast, updateCartBadge } from "./state.js";
 import { api } from "./api.js";
 
 const prefetchedUrls = new Set();
@@ -228,8 +228,8 @@ export function renderVirtualRoom() {
     .filter(Boolean)
     .join(" · ");
   document.getElementById("exhibit-desc").textContent = art.description;
-  document.getElementById("exhibit-price").textContent =
-    art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
+  document.getElementById("exhibit-price").innerHTML =
+    art.status === "exhibicion" ? "Solo exhibición" : fmtMXNHtml(art.price_mxn);
 
   const favBtn = document.getElementById("exhibit-fav-btn");
   favBtn.classList.toggle("active", Boolean(art.is_favorite));
@@ -283,8 +283,8 @@ export function renderCatalogHero() {
   heroImg.src = safeUrl(featured.thumb_url);
   heroImg.alt = featured.title;
   document.getElementById("hero-art-title").textContent = featured.title;
-  document.getElementById("hero-art-price").textContent =
-    featured.status === "exhibicion" ? "Solo exhibición" : fmtMXN(featured.price_mxn);
+  document.getElementById("hero-art-price").innerHTML =
+    featured.status === "exhibicion" ? "Solo exhibición" : fmtMXNHtml(featured.price_mxn);
   document.getElementById("hero-featured-btn").onclick = () => openArtworkDetail(featured.id);
   const heroWrap = document.getElementById("catalog-hero-art");
   heroWrap.dataset.artworkId = String(featured.id);
@@ -346,7 +346,7 @@ export function renderCatalog() {
               ? "Exhibición"
               : "Reservada"
           : inCart ? "En carrito" : "Agregar";
-      const priceDisplay = art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
+      const priceDisplay = art.status === "exhibicion" ? "Solo exhibición" : fmtMXNHtml(art.price_mxn);
       const imgAttrs =
         idx < 2
           ? 'decoding="async" fetchpriority="high"'
@@ -615,8 +615,8 @@ export function openArtworkDetail(artworkId, preserveMode = false, navOpts = {})
     art.status === "exhibicion"
       ? "No disponible para envío"
       : "Empaque asegurado (se cotiza por CP)";
-  document.getElementById("modal-art-price").textContent =
-    art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
+  document.getElementById("modal-art-price").innerHTML =
+    art.status === "exhibicion" ? "Solo exhibición" : fmtMXNHtml(art.price_mxn);
 
   const addBtn = document.getElementById("modal-art-add-btn");
   if (art.status !== "disponible") {

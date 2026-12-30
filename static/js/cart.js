@@ -1,6 +1,6 @@
 /** Gestión del carrito de compras de página completa y libreta de direcciones de envío del coleccionista. */
 
-import { closeModal, esc, fmtMXN, hooks, openModal, saveCart, state, toast } from "./state.js";
+import { closeModal, esc, fmtMXN, fmtMXNHtml, hooks, openModal, saveCart, state, toast } from "./state.js";
 import { api } from "./api.js";
 import { renderCatalog, renderVirtualRoom, syncOpenDetailModalButtons } from "./gallery.js";
 import { quoteCheckoutShipping } from "./checkout.js";
@@ -270,7 +270,7 @@ export function renderCart() {
         <div>
           <h4>${esc(art.title)}</h4>
           <p>${esc(art.dimensions)} · ${esc(art.technique)}</p>
-          <div class="cart-item-price">${fmtMXN(art.price_mxn)}</div>
+          <div class="cart-item-price">${fmtMXNHtml(art.price_mxn)}</div>
         </div>
         <button class="btn btn-ghost btn-sm" data-remove-cart="${art.id}">Quitar</button>
       </div>`
@@ -308,20 +308,20 @@ export function renderCart() {
       quoteBox.dataset.inited = "1";
     }
   }
-  document.getElementById("cart-subtotal").textContent = fmtMXN(subtotal);
+  document.getElementById("cart-subtotal").innerHTML = fmtMXNHtml(subtotal);
   if (state.selectedRate && addr) {
     const activeShipping = Number(state.selectedRate.total_price);
-    document.getElementById("cart-shipping").textContent =
-      `${fmtMXN(activeShipping)} (${state.selectedRate.carrier_name})`;
-    document.getElementById("cart-total").textContent = fmtMXN(subtotal + activeShipping);
+    document.getElementById("cart-shipping").innerHTML =
+      `${fmtMXNHtml(activeShipping)} (${esc(state.selectedRate.carrier_name)})`;
+    document.getElementById("cart-total").innerHTML = fmtMXNHtml(subtotal + activeShipping);
   } else if (!addr) {
     document.getElementById("cart-shipping").textContent = "Por cotizar (agrega una dirección)";
-    document.getElementById("cart-total").textContent = `${fmtMXN(subtotal)} (+ envío)`;
+    document.getElementById("cart-total").innerHTML = `${fmtMXNHtml(subtotal)} (+ envío)`;
   } else if (state.config.envia_enabled) {
     document.getElementById("cart-shipping").textContent = "Cotizando envío…";
-    document.getElementById("cart-total").textContent = `${fmtMXN(subtotal)} (+ envío)`;
+    document.getElementById("cart-total").innerHTML = `${fmtMXNHtml(subtotal)} (+ envío)`;
   } else {
     document.getElementById("cart-shipping").textContent = "Por acordar";
-    document.getElementById("cart-total").textContent = fmtMXN(subtotal);
+    document.getElementById("cart-total").innerHTML = fmtMXNHtml(subtotal);
   }
 }

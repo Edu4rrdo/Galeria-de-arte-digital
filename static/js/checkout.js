@@ -1,6 +1,6 @@
 /** Cotización de envíos Envia.com, checkout y retorno de Mercado Pago, historial de pedidos y reclamos 48h. */
 
-import { MP_METHOD, esc, fmtMXN, hooks, openModal, safeUrl, saveCart, state, toast } from "./state.js";
+import { MP_METHOD, esc, fmtMXN, fmtMXNHtml, hooks, openModal, safeUrl, saveCart, state, toast } from "./state.js";
 import { api } from "./api.js";
 import { loadArtworks } from "./gallery.js";
 import { getSelectedAddress, renderCart } from "./cart.js";
@@ -109,7 +109,7 @@ export function renderShippingRates() {
           </div>
           <div class="rate-sub">Entrega estimada: ${esc(q.delivery_estimate || "2-5 días")}${insNote}</div>
         </div>
-        <div class="rate-price">${fmtMXN(q.total_price)}</div>
+        <div class="rate-price">${fmtMXNHtml(q.total_price)}</div>
       </label>`;
     })
     .join("");
@@ -222,7 +222,7 @@ export async function submitCheckout(e) {
     document.getElementById("cart-layout").classList.add("hidden");
     document.getElementById("cart-empty").classList.add("hidden");
     document.getElementById("success-order-code").textContent = res.order.order_code;
-    document.getElementById("success-order-total").textContent = fmtMXN(res.order.total_mxn);
+    document.getElementById("success-order-total").innerHTML = fmtMXNHtml(res.order.total_mxn);
 
     const mpBtn = document.getElementById("cart-success-mp-btn");
     const hintEl = document.getElementById("success-order-hint");
@@ -312,7 +312,7 @@ export function renderOrderCard(order, allowManage) {
           }
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <strong>${fmtMXN(order.total_mxn)}</strong>
+          <strong>${fmtMXNHtml(order.total_mxn)}</strong>
           ${
             canPayMp
               ? `<button class="btn btn-gold btn-sm" data-pay-mp="${order.id}">Pagar en Mercado Pago</button>`
@@ -343,7 +343,7 @@ export function renderOrderCard(order, allowManage) {
             (it) => `<div class="order-item-row">
               <span>${esc(it.title)} <span class="muted">(${esc(it.dimensions)})</span></span>
               <span class="order-item-right">
-                <strong>${fmtMXN(it.price_mxn)}</strong>
+                <strong>${fmtMXNHtml(it.price_mxn)}</strong>
                 ${
                   allowManage && it.artwork_id
                     ? `<button type="button" class="btn btn-outline btn-xs" data-cert-art="${it.artwork_id}" data-cert-order="${order.id}" title="Descargar certificado PDF para este pedido">Certificado PDF</button>`

@@ -1,6 +1,6 @@
 /** Panel de Gestión (métricas, obras, papelera 30 días, recorte, certificados PDF, pedidos, guías, promociones y usuarios). */
 
-import { closeModal, esc, fmtMXN, isAdmin, openModal, safeUrl, state, statusLabel, toast } from "./state.js";
+import { closeModal, esc, fmtMXN, fmtMXNHtml, isAdmin, openModal, safeUrl, state, statusLabel, toast } from "./state.js";
 import { api } from "./api.js";
 import { applyBranding, fillCategorySelects, loadArtworks, renderArtistIntro, renderRoomTabs, renderSocialLinks } from "./gallery.js";
 import { renderOrderCard } from "./checkout.js";
@@ -42,8 +42,8 @@ export async function loadDashboardAndSettings() {
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Valor disponible</div>
-        <div class="kpi-value">${fmtMXN(m.available_value)}</div>
-        <div class="kpi-sub">Total colección: ${fmtMXN(m.catalog_value)}</div>
+        <div class="kpi-value">${fmtMXNHtml(m.available_value)}</div>
+        <div class="kpi-sub">Total colección: ${fmtMXNHtml(m.catalog_value)}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Pedidos</div>
@@ -52,7 +52,7 @@ export async function loadDashboardAndSettings() {
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Ingresos confirmados</div>
-        <div class="kpi-value">${fmtMXN(m.confirmed_revenue)}</div>
+        <div class="kpi-value">${fmtMXNHtml(m.confirmed_revenue)}</div>
         <div class="kpi-sub">Pedidos confirmados, enviados y entregados</div>
       </div>`;
 
@@ -354,9 +354,9 @@ export function renderManageArtworks() {
         <td>${esc(a.category)}</td>
         <td>${esc(a.dimensions)}</td>
         <td>
-          <strong>${a.status === "exhibicion" ? "—" : fmtMXN(a.price_mxn)}</strong>
+          <strong>${a.status === "exhibicion" ? "—" : fmtMXNHtml(a.price_mxn)}</strong>
           ${a.status !== "exhibicion" && a.base_price_mxn != null && Math.abs(a.price_mxn - a.base_price_mxn) >= 1
-            ? `<div class="muted" style="font-size:11px">Neto: ${fmtMXN(a.base_price_mxn)}</div>`
+            ? `<div class="muted" style="font-size:11px">Neto: ${fmtMXNHtml(a.base_price_mxn)}</div>`
             : ""}
         </td>
         <td><span class="status-badge ${esc(a.status)}">${esc(statusLabel(a.status))}</span></td>

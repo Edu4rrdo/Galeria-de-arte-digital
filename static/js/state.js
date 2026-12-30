@@ -122,6 +122,15 @@ export function fmtMXN(value) {
   }).format(Number(value || 0));
 }
 
+export function fmtMXNHtml(value) {
+  const formatted = fmtMXN(value);
+  const dotIdx = formatted.lastIndexOf(".");
+  if (dotIdx === -1) return esc(formatted);
+  const whole = formatted.slice(0, dotIdx);
+  const cents = formatted.slice(dotIdx + 1);
+  return `${esc(whole)}<sup class="price-cents">${esc(cents)}</sup>`;
+}
+
 export function statusLabel(status) {
   return {
     disponible: "Disponible",

@@ -76,3 +76,15 @@ button {
   font-weight: 500;
 }
 
+.price-cents {
+  font-size: 0.56em;
+  font-weight: 500;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+  top: -0.42em;
+  margin-left: 1px;
+  opacity: 0.92;
+  letter-spacing: 0;
+}
+
