@@ -593,83 +593,98 @@ def _draw_stand_gallery_content(
         c.restoreState()
         return
 
-    # Diseño vertical centrado para exhibidor de acrílico
-    top_y = y + h - pad * 2.0
-    logo_sz = min(w * 0.22, h * 0.13)
+    # Diseño vertical/cuadrado centrado para exhibidor de acrílico (escala según proporción real)
+    v_scale = max(0.62, min(1.0, h / max(1.0, w * 1.42)))
+    top_y = y + h - pad * (1.55 if v_scale < 0.85 else 2.0)
+    logo_sz = min(w * 0.20, h * 0.125) * (0.86 if v_scale < 0.85 else 1.0)
     _draw_logo_emblem(c, cx, top_y - logo_sz / 2.0, logo_sz, darken=pal["logo_darken"])
 
-    g_sz = max(10.0, min(20.0, unit * 0.062))
+    g_sz = max(8.5, min(20.0, unit * 0.060 * v_scale))
     c.setFillColor(pal["ink"])
     c.setFont("Times-Bold", g_sz)
-    g_y = top_y - logo_sz - g_sz * 0.95
+    g_y = top_y - logo_sz - g_sz * 0.90
     c.drawCentredString(cx, g_y, _truncate_lines(gallery_name, "Times-Bold", g_sz, inner_w, 1)[0])
 
-    eye_sz = max(5.6, min(8.2, unit * 0.024))
+    eye_sz = max(4.8, min(8.2, unit * 0.023 * v_scale))
     c.setFillColor(pal["gold"])
     c.setFont("Helvetica-Bold", eye_sz)
-    eye_y = g_y - eye_sz * 1.7
+    eye_y = g_y - eye_sz * 1.55
     c.drawCentredString(cx, eye_y, _truncate_lines(eyebrow.upper(), "Helvetica-Bold", eye_sz, inner_w, 1)[0])
 
-    rule_y = eye_y - max(6.0, h * 0.018)
+    rule_y = eye_y - max(4.0, h * 0.014)
     c.setStrokeColor(pal["gold"])
-    c.setLineWidth(0.9)
+    c.setLineWidth(0.85)
     c.line(cx - min(w * 0.16, 48), rule_y, cx + min(w * 0.16, 48), rule_y)
 
-    head_sz = max(13.0, min(26.0, unit * 0.075))
+    head_sz = max(10.0, min(25.0, unit * 0.072 * v_scale))
     c.setFillColor(pal["ink"])
     c.setFont("Times-Bold", head_sz)
-    h_lines = _truncate_lines(headline, "Times-Bold", head_sz, inner_w, 2)
-    cur_y = rule_y - head_sz * 1.25
+    h_lines = _truncate_lines(headline, "Times-Bold", head_sz, inner_w, 2 if v_scale >= 0.78 else 1)
+    cur_y = rule_y - head_sz * 1.18
     for ln in h_lines:
         c.drawCentredString(cx, cur_y, ln)
-        cur_y -= head_sz * 1.12
+        cur_y -= head_sz * 1.10
 
-    msg_sz = max(6.8, min(11.0, unit * 0.032))
+    # Pie fijo para calcular presupuesto vertical exacto antes del mensaje y el QR
+    foot_bottom = y + pad * (1.45 if v_scale < 0.85 else 1.85)
+    extra_parts = [p for p in (contact_line, social_line) if p]
+    max_extra = 2 if v_scale >= 0.85 else 1
+    shown_parts = extra_parts[:max_extra]
+    c_sz = max(4.6, min(8.0, unit * 0.023 * v_scale))
+    dom_sz = max(5.8, min(11.0, unit * 0.032 * v_scale))
+    foot_top = foot_bottom + dom_sz * 1.15 + (c_sz * 1.38 * len(shown_parts))
+
+    cap_sz = max(5.0, min(9.2, unit * 0.026 * v_scale))
+    cap_lines = _truncate_lines(qr_caption, "Helvetica-Bold", cap_sz, inner_w, 1 if v_scale < 0.88 else 2)
+    cap_block_h = cap_sz * 1.25 * len(cap_lines) + cap_sz * 0.65
+    qr_space_bottom = foot_top + cap_block_h + max(4.0, h * 0.014)
+
+    # Ajustar dinámicamente líneas del mensaje para que siempre quede espacio limpio para el QR
+    msg_sz = max(5.4, min(10.5, unit * 0.030 * v_scale))
+    min_qr_needed = max(42.0, min(inner_w * 0.42, h * 0.28))
+    raw_msg_lines = _truncate_lines(message, "Helvetica", msg_sz, inner_w, 3) if message else []
+    msg_lines: list[str] = []
+    for k in range(len(raw_msg_lines), -1, -1):
+        test_top = cur_y - (max(2.0, msg_sz * 0.35) + k * msg_sz * 1.28) - max(4.0, h * 0.012)
+        if (test_top - qr_space_bottom) >= min_qr_needed:
+            msg_lines = raw_msg_lines[:k]
+            break
+
     c.setFillColor(pal["muted"])
     c.setFont("Helvetica", msg_sz)
-    m_lines = _truncate_lines(message, "Helvetica", msg_sz, inner_w, 3)
-    cur_y -= max(3.0, msg_sz * 0.4)
-    for ln in m_lines:
-        c.drawCentredString(cx, cur_y, ln)
-        cur_y -= msg_sz * 1.32
+    if msg_lines:
+        cur_y -= max(2.0, msg_sz * 0.35)
+        for ln in msg_lines:
+            c.drawCentredString(cx, cur_y, ln)
+            cur_y -= msg_sz * 1.28
 
-    # Pie fijo para calcular espacio exacto del QR
-    foot_bottom = y + pad * 1.9
-    extra_parts = [p for p in (contact_line, social_line) if p]
-    c_sz = max(5.5, min(8.2, unit * 0.024))
-    dom_sz = max(7.0, min(11.5, unit * 0.034))
-    foot_top = foot_bottom + dom_sz * 1.2 + (c_sz * 1.45 * min(2, len(extra_parts)))
-
-    cap_sz = max(6.2, min(9.5, unit * 0.028))
-    qr_space_top = cur_y - max(6.0, h * 0.015)
-    qr_space_bottom = foot_top + cap_sz * 2.1 + max(6.0, h * 0.018)
-    avail_qr = max(44.0, qr_space_top - qr_space_bottom)
-    qr_size = min(inner_w * 0.68, avail_qr, h * 0.40)
+    qr_space_top = cur_y - max(4.0, h * 0.014)
+    avail_qr = max(24.0, qr_space_top - qr_space_bottom)
+    qr_size = min(inner_w * 0.66, avail_qr, h * 0.42)
     qr_x = cx - qr_size / 2.0
     qr_y = qr_space_bottom + (avail_qr - qr_size) / 2.0
-    _draw_qr_plate(c, qr_reader, qr_x, qr_y, qr_size, pal, pad=max(4.0, qr_size * 0.048))
+    _draw_qr_plate(c, qr_reader, qr_x, qr_y, qr_size, pal, pad=max(2.6, qr_size * 0.048))
 
     c.setFillColor(pal["gold"])
     c.setFont("Helvetica-Bold", cap_sz)
-    cap_lines = _truncate_lines(qr_caption, "Helvetica-Bold", cap_sz, inner_w, 2)
-    cap_y = qr_y - cap_sz * 1.45
+    cap_y = qr_y - cap_sz * 1.25
     for ln in cap_lines:
         c.drawCentredString(cx, cap_y, ln)
-        cap_y -= cap_sz * 1.2
+        cap_y -= cap_sz * 1.18
 
     c.setFillColor(pal["gold"])
     c.setFont("Helvetica-Bold", dom_sz)
-    dom_y = foot_bottom + (c_sz * 1.4 * min(2, len(extra_parts)))
+    dom_y = foot_bottom + (c_sz * 1.38 * len(shown_parts))
     c.drawCentredString(cx, dom_y, _pdf_safe(website_label))
 
     c.setFillColor(pal["muted"])
     c.setFont("Helvetica", c_sz)
-    ey = foot_bottom + (c_sz * 1.35 if len(extra_parts) >= 2 else 0)
-    for part in extra_parts[:2]:
+    ey = foot_bottom + (c_sz * 1.32 if len(shown_parts) >= 2 else 0)
+    for part in shown_parts:
         ln = _truncate_lines(part, "Helvetica", c_sz, inner_w, 1)
         if ln:
             c.drawCentredString(cx, ey, ln[0])
-        ey -= c_sz * 1.35
+        ey -= c_sz * 1.32
     c.restoreState()
 
 
@@ -790,75 +805,75 @@ def _draw_stand_artwork_content(
         c.restoreState()
         return
 
-    # Vertical: cabecera + foto + ficha técnica + franja inferior con QR
-    top_y = y + h - pad * 1.85
-    logo_sz = min(w * 0.14, h * 0.08, 36.0)
+    # Vertical/cuadrado: cabecera + foto + ficha técnica + franja inferior con QR
+    v_scale = max(0.62, min(1.0, h / max(1.0, w * 1.42)))
+    top_y = y + h - pad * (1.45 if v_scale < 0.85 else 1.85)
+    logo_sz = min(w * 0.14, h * 0.08, 36.0) * (0.85 if v_scale < 0.85 else 1.0)
     _draw_logo_emblem(c, cx, top_y - logo_sz / 2.0, logo_sz, darken=pal["logo_darken"])
-    g_sz = max(6.0, min(9.0, unit * 0.027))
+    g_sz = max(5.2, min(9.0, unit * 0.026 * v_scale))
     c.setFillColor(pal["gold"])
     c.setFont("Helvetica-Bold", g_sz)
-    g_y = top_y - logo_sz - g_sz * 1.15
+    g_y = top_y - logo_sz - g_sz * 1.08
     c.drawCentredString(cx, g_y, _pdf_safe(gallery_name.upper()))
 
     # Franja inferior fija con QR
-    qr_size = min(w * 0.30, h * 0.19, 98.0)
-    strip_y = y + pad * 1.85
-    _draw_qr_plate(c, qr_reader, inner_x, strip_y, qr_size, pal, pad=max(3.0, qr_size * 0.05))
-    cap_x = inner_x + qr_size + 10.0
-    cap_w = max(50.0, inner_w - qr_size - 10.0)
-    cap_sz = max(6.5, min(10.0, unit * 0.03))
+    qr_size = min(w * 0.28, h * 0.19, 98.0) * (0.9 if v_scale < 0.85 else 1.0)
+    strip_y = y + pad * (1.45 if v_scale < 0.85 else 1.85)
+    _draw_qr_plate(c, qr_reader, inner_x, strip_y, qr_size, pal, pad=max(2.4, qr_size * 0.05))
+    cap_x = inner_x + qr_size + 9.0
+    cap_w = max(44.0, inner_w - qr_size - 9.0)
+    cap_sz = max(5.4, min(9.8, unit * 0.029 * v_scale))
     c.setFillColor(pal["ink"])
     c.setFont("Helvetica-Bold", cap_sz)
     cy = strip_y + qr_size * 0.68
-    for ln in _truncate_lines(qr_caption, "Helvetica-Bold", cap_sz, cap_w, 2):
+    for ln in _truncate_lines(qr_caption, "Helvetica-Bold", cap_sz, cap_w, 2 if v_scale >= 0.8 else 1):
         c.drawString(cap_x, cy, ln)
-        cy -= cap_sz * 1.25
-    sub_sz = max(5.6, min(8.2, unit * 0.025))
+        cy -= cap_sz * 1.22
+    sub_sz = max(4.8, min(8.0, unit * 0.024 * v_scale))
     c.setFillColor(pal["gold"])
     c.setFont("Helvetica-Bold", sub_sz)
     c.drawString(cap_x, strip_y + qr_size * 0.20, _truncate_lines(website_label, "Helvetica-Bold", sub_sz, cap_w, 1)[0])
 
     # Línea separadora arriba del QR
-    sep_y = strip_y + qr_size + max(7.0, h * 0.022)
+    sep_y = strip_y + qr_size + max(5.0, h * 0.018)
     c.setStrokeColor(pal["border"])
     c.setLineWidth(0.7)
     c.line(inner_x, sep_y, inner_x + inner_w, sep_y)
 
     # Ficha técnica arriba del separador
-    info_h = max(38.0, h * 0.155)
-    t_sz = max(10.5, min(19.0, unit * 0.058))
-    a_sz = max(6.5, min(10.0, unit * 0.03))
-    m_sz = max(5.8, min(8.8, unit * 0.026))
-    p_sz = max(9.5, min(15.0, unit * 0.046))
+    t_sz = max(8.5, min(18.5, unit * 0.054 * v_scale))
+    a_sz = max(5.4, min(9.8, unit * 0.028 * v_scale))
+    m_sz = max(4.8, min(8.4, unit * 0.024 * v_scale))
+    p_sz = max(7.6, min(14.5, unit * 0.044 * v_scale))
 
-    text_y = sep_y + max(8.0, h * 0.018)
+    text_y = sep_y + max(6.0, h * 0.016)
     if price_text:
         c.setFillColor(pal["gold"])
         c.setFont("Helvetica-Bold", p_sz)
         c.drawCentredString(cx, text_y, _pdf_safe(price_text))
-        text_y += p_sz * 1.22
+        text_y += p_sz * 1.18
     if meta_line:
         c.setFillColor(pal["muted"])
         c.setFont("Helvetica", m_sz)
         ml = _truncate_lines(meta_line, "Helvetica", m_sz, inner_w, 1)
         if ml:
             c.drawCentredString(cx, text_y, ml[0])
-            text_y += m_sz * 1.38
-    if artist:
+            text_y += m_sz * 1.32
+    if artist and v_scale >= 0.78:
         c.setFillColor(pal["muted"])
         c.setFont("Helvetica-Oblique", a_sz)
         c.drawCentredString(cx, text_y, _truncate_lines(artist, "Helvetica-Oblique", a_sz, inner_w, 1)[0])
-        text_y += a_sz * 1.4
+        text_y += a_sz * 1.35
     c.setFillColor(pal["ink"])
     c.setFont("Times-Bold", t_sz)
-    for ln in reversed(_truncate_lines(title, "Times-Bold", t_sz, inner_w, 2)):
+    for ln in reversed(_truncate_lines(title, "Times-Bold", t_sz, inner_w, 2 if v_scale >= 0.85 else 1)):
         c.drawCentredString(cx, text_y, ln)
-        text_y += t_sz * 1.12
+        text_y += t_sz * 1.10
 
-    # Espacio restante para fotografía de la obra
-    art_top = g_y - max(8.0, h * 0.022)
-    art_bottom = max(text_y + 6.0, sep_y + info_h * 0.65)
-    art_box_h = max(48.0, art_top - art_bottom)
+    # Espacio restante para fotografía de la obra (nunca solapa texto)
+    art_top = g_y - max(5.0, h * 0.018)
+    art_bottom = text_y + max(3.0, h * 0.012)
+    art_box_h = max(24.0, art_top - art_bottom)
     art_box_w = inner_w
     c.setFillColor(pal["placeholder"])
     c.setStrokeColor(pal["border"])

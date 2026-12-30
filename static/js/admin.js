@@ -1126,6 +1126,7 @@ export function renderMarketingStandPreview() {
   const [w, h] = _mkGetStandDims();
   const orient = document.getElementById("mk-stand-orientation")?.value || "portrait";
   const isLandscape = w > h * 1.05;
+  const isCompact = !isLandscape && (h / Math.max(1, w)) <= 1.18;
   stand.style.aspectRatio = `${Math.max(5, w)} / ${Math.max(5, h)}`;
   stand.style.maxWidth = isLandscape ? "500px" : "340px";
 
@@ -1133,6 +1134,7 @@ export function renderMarketingStandPreview() {
   stand.classList.toggle("mk-theme-dark", theme === "dark");
   stand.classList.toggle("mk-theme-ivory", theme === "ivory");
   stand.classList.toggle("is-landscape", isLandscape);
+  stand.classList.toggle("is-compact", isCompact);
 
   const mode = document.getElementById("mk-stand-mode")?.value || "gallery";
   document.getElementById("mk-stand-gallery-fields")?.classList.toggle("hidden", mode !== "gallery");
@@ -1200,8 +1202,15 @@ export function renderMarketingStandPreview() {
         .join(" · ")
     : "";
 
-  stand.innerHTML = `
-    <div class="mk-stand-frame mk-stand-gallery-layout ${isLandscape ? "is-landscape" : ""}">
+  const footHtml = `
+    <div class="mk-stand-foot">
+      <strong>${esc(domain)}</strong>
+      ${contactText ? `<span>${esc(contactText)}</span>` : ""}
+    </div>`;
+
+  stand.innerHTML = isLandscape
+    ? `
+    <div class="mk-stand-frame mk-stand-gallery-layout is-landscape">
       <div class="mk-stand-copy">
         <img src="/static/logo-mark.png" alt="GA" class="mk-stand-logo">
         <div class="mk-stand-brand">${esc(gallery)}</div>
@@ -1209,15 +1218,28 @@ export function renderMarketingStandPreview() {
         <div class="mk-card-rule"></div>
         <h4>${esc(headline)}</h4>
         <p class="mk-stand-msg">${esc(message)}</p>
-        <div class="mk-stand-foot">
-          <strong>${esc(domain)}</strong>
-          ${contactText ? `<span>${esc(contactText)}</span>` : ""}
-        </div>
+        ${footHtml}
       </div>
       <div class="mk-stand-qr-col">
         <div class="mk-qr-plate"><img src="${esc(qrSrc)}" alt="QR galería"></div>
         <span>${esc(qrCap)}</span>
       </div>
+    </div>`
+    : `
+    <div class="mk-stand-frame mk-stand-gallery-layout ${isCompact ? "is-compact" : ""}">
+      <div class="mk-stand-copy">
+        <img src="/static/logo-mark.png" alt="GA" class="mk-stand-logo">
+        <div class="mk-stand-brand">${esc(gallery)}</div>
+        <div class="mk-stand-eyebrow">${esc(eyebrow.toUpperCase())}</div>
+        <div class="mk-card-rule"></div>
+        <h4>${esc(headline)}</h4>
+        <p class="mk-stand-msg">${esc(message)}</p>
+      </div>
+      <div class="mk-stand-qr-col">
+        <div class="mk-qr-plate"><img src="${esc(qrSrc)}" alt="QR galería"></div>
+        <span>${esc(qrCap)}</span>
+      </div>
+      ${footHtml}
     </div>`;
 }
 
