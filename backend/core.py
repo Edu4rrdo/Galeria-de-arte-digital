@@ -470,8 +470,7 @@ def _gross_up_artwork_price(net_price: float, settings: dict | None) -> float:
     if not enabled or base <= 0 or r >= 0.9:
         return base
     exact_cents = math.ceil(((base + f) / (1.0 - r)) * 100.0 - 1e-9)
-    commercial_cents = (exact_cents // 1000) * 1000 + 999
-    return round(commercial_cents / 100.0, 2)
+    return round(exact_cents / 100.0, 2)
 
 
 def _gross_up_shipping_price(net_shipping: float, settings: dict | None) -> float:

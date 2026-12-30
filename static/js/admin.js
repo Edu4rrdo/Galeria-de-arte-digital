@@ -609,8 +609,7 @@ export function calcFinalMpPrice(netPrice) {
   const f = fixed * (1 + iva / 100);
   if (r >= 0.9) return base;
   const exactCents = Math.ceil(((base + f) / (1 - r)) * 100 - 1e-9);
-  const commercialCents = Math.floor(exactCents / 1000) * 1000 + 999;
-  return Math.round(commercialCents) / 100;
+  return exactCents / 100;
 }
 
 export function updateArtworkFinalPricePreview() {
