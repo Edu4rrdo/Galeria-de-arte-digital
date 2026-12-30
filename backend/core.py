@@ -506,10 +506,12 @@ def _serialize_artwork(
             ver = re.sub(r"\D+", "", str(row["updated_at"] or "")) or "1"
         thumb_url = f"/media/obra/{slug}/thumb?v={ver}"
         detail_url = f"/media/obra/{slug}/detail?v={ver}"
+        original_url = f"/media/obra/{slug}/original?v={ver}"
         image_url = detail_url
     else:
         image_url, thumb_url = _media_urls(row["image_source"], row["image_filename"])
         detail_url = image_url
+        original_url = image_url
     base_price = round(float(row["price_mxn"]), 2)
     final_price = (
         0.0 if row["status"] == "exhibicion" else _gross_up_artwork_price(base_price, settings)
@@ -531,6 +533,7 @@ def _serialize_artwork(
         "image_filename": row["image_filename"],
         "image_url": image_url,
         "detail_url": detail_url,
+        "original_url": original_url,
         "thumb_url": thumb_url,
         "display_order": row["display_order"],
         "is_favorite": bool(favorite_ids and row["id"] in favorite_ids),

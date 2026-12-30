@@ -3,6 +3,34 @@
 import { esc, fmtMXN, hooks, openModal, safeUrl, state, statusLabel, toast, updateCartBadge } from "./state.js";
 import { api } from "./api.js";
 
+const prefetchedUrls = new Set();
+const loadedImageUrls = new Set();
+let detailLoadSeq = 0;
+let lightboxLoadSeq = 0;
+
+export function prefetchArtworkHighRes(artworkId) {
+  if (typeof navigator !== "undefined" && navigator.connection?.saveData) return;
+  const art = state.artworks.find((a) => a.id === Number(artworkId));
+  if (!art) return;
+  const url = safeUrl(art.detail_url || art.image_url || "");
+  if (!url || url === "#" || prefetchedUrls.has(url)) return;
+  prefetchedUrls.add(url);
+  const img = new Image();
+  img.decoding = "async";
+  img.onload = () => loadedImageUrls.add(url);
+  img.onerror = () => prefetchedUrls.delete(url);
+  img.src = url;
+}
+
+function attachCardPrefetchListeners(rootEl, selector) {
+  if (!rootEl) return;
+  rootEl.querySelectorAll(selector).forEach((el) => {
+    const trigger = () => prefetchArtworkHighRes(el.dataset.artworkId);
+    el.addEventListener("pointerenter", trigger, { passive: true });
+    el.addEventListener("touchstart", trigger, { passive: true });
+  });
+}
+
 export function applyBranding() {
   const name = state.config.gallery_name || "Galería Galán";
   const artistName = state.config.artist?.name || "Humberto Batista Galán";
@@ -227,11 +255,12 @@ export function renderVirtualRoom() {
   strip.innerHTML = list
     .map(
       (item, idx) => `
-      <button class="thumb-item ${idx === state.roomIndex ? "active" : ""}" data-thumb-idx="${idx}" title="${esc(item.title)}">
+      <button class="thumb-item ${idx === state.roomIndex ? "active" : ""}" data-thumb-idx="${idx}" data-artwork-id="${item.id}" title="${esc(item.title)}">
         <img src="${esc(safeUrl(item.thumb_url))}" alt="${esc(item.title)}" loading="lazy" decoding="async" width="78" height="62">
       </button>`
     )
     .join("");
+  attachCardPrefetchListeners(strip, ".thumb-item[data-artwork-id]");
 
   const activeThumb = strip.querySelector(".thumb-item.active");
   if (activeThumb && typeof strip.scrollTo === "function") {
@@ -250,13 +279,22 @@ export function stepRoom(delta) {
 export function renderCatalogHero() {
   const featured = state.artworks.find((a) => a.featured) || state.artworks[0];
   if (!featured) return;
-  document.getElementById("hero-art-img").src = featured.thumb_url;
-  document.getElementById("hero-art-img").alt = featured.title;
+  const heroImg = document.getElementById("hero-art-img");
+  heroImg.src = safeUrl(featured.thumb_url);
+  heroImg.alt = featured.title;
   document.getElementById("hero-art-title").textContent = featured.title;
   document.getElementById("hero-art-price").textContent =
     featured.status === "exhibicion" ? "Solo exhibición" : fmtMXN(featured.price_mxn);
   document.getElementById("hero-featured-btn").onclick = () => openArtworkDetail(featured.id);
-  document.getElementById("catalog-hero-art").onclick = () => openArtworkDetail(featured.id);
+  const heroWrap = document.getElementById("catalog-hero-art");
+  heroWrap.dataset.artworkId = String(featured.id);
+  heroWrap.onclick = () => openArtworkDetail(featured.id);
+  if (!heroWrap.dataset.prefetchBound) {
+    heroWrap.dataset.prefetchBound = "1";
+    const trigger = () => prefetchArtworkHighRes(heroWrap.dataset.artworkId);
+    heroWrap.addEventListener("pointerenter", trigger, { passive: true });
+    heroWrap.addEventListener("touchstart", trigger, { passive: true });
+  }
 }
 
 export function getFilteredCatalog() {
@@ -298,7 +336,7 @@ export function renderCatalog() {
   }
 
   grid.innerHTML = items
-    .map((art) => {
+    .map((art, idx) => {
       const inCart = state.cart.includes(art.id);
       const btnLabel =
         art.status !== "disponible"
@@ -309,10 +347,16 @@ export function renderCatalog() {
               : "Reservada"
           : inCart ? "En carrito" : "Agregar";
       const priceDisplay = art.status === "exhibicion" ? "Solo exhibición" : fmtMXN(art.price_mxn);
+      const imgAttrs =
+        idx < 2
+          ? 'decoding="async" fetchpriority="high"'
+          : idx < 4
+            ? 'decoding="async"'
+            : 'loading="lazy" decoding="async"';
       return `
-      <article class="art-card">
+      <article class="art-card" data-artwork-id="${art.id}">
         <div class="art-card-media" data-open-art="${art.id}">
-          <img src="${esc(safeUrl(art.thumb_url))}" alt="${esc(art.title)} — ${esc(art.artist)}" loading="lazy" decoding="async">
+          <img src="${esc(safeUrl(art.thumb_url))}" alt="${esc(art.title)} — ${esc(art.artist)}" ${imgAttrs}>
           <div class="art-card-badges">
             <span class="status-badge ${esc(art.status)}">${esc(statusLabel(art.status))}</span>
             <button class="icon-btn fav-btn ${art.is_favorite ? "active" : ""}" data-fav-art="${art.id}" title="Favorito" aria-label="Favorito">
@@ -335,6 +379,7 @@ export function renderCatalog() {
       </article>`;
     })
     .join("");
+  attachCardPrefetchListeners(grid, ".art-card[data-artwork-id]");
 }
 
 export const ROOM_CALIBRATION = {
@@ -520,9 +565,26 @@ export function openArtworkDetail(artworkId, preserveMode = false, navOpts = {})
   }
   state.detailArtwork = art;
 
-  document.getElementById("modal-art-img").src = art.detail_url || art.image_url;
-  document.getElementById("modal-art-img").decoding = "async";
-  document.getElementById("modal-art-img").alt = `${art.title} — obra original de ${art.artist}`;
+  const modalImg = document.getElementById("modal-art-img");
+  const thumbSrc = safeUrl(art.thumb_url || art.detail_url || art.image_url);
+  const detailSrc = safeUrl(art.detail_url || art.image_url || art.thumb_url);
+  const dSeq = ++detailLoadSeq;
+  modalImg.decoding = "async";
+  modalImg.alt = `${art.title} — obra original de ${art.artist}`;
+  if (detailSrc === thumbSrc || loadedImageUrls.has(detailSrc)) {
+    modalImg.src = detailSrc;
+  } else {
+    modalImg.src = thumbSrc;
+    const hiRes = new Image();
+    hiRes.decoding = "async";
+    hiRes.onload = () => {
+      loadedImageUrls.add(detailSrc);
+      if (dSeq === detailLoadSeq && state.detailArtwork && state.detailArtwork.id === art.id) {
+        modalImg.src = detailSrc;
+      }
+    };
+    hiRes.src = detailSrc;
+  }
   const roomImg = document.getElementById("modal-room-img");
   roomImg.decoding = "async";
   roomImg.alt = `${art.title} en ambiente real`;
@@ -531,7 +593,7 @@ export function openArtworkDetail(artworkId, preserveMode = false, navOpts = {})
       applyRoomScale(art);
     }
   };
-  roomImg.src = art.detail_url || art.thumb_url;
+  roomImg.src = detailSrc;
   if (roomImg.complete && roomImg.naturalWidth > 0) {
     applyRoomScale(art);
   }
@@ -645,12 +707,35 @@ export function setLbZoom(scale, originX = 50, originY = 50) {
 export function openFullscreenZoom() {
   if (!state.detailArtwork) return;
   const art = state.detailArtwork;
+  const lightboxEl = document.getElementById("zoom-lightbox");
   const lbImg = document.getElementById("zoom-lb-img");
-  lbImg.src = art.detail_url || art.image_url;
+  const detailSrc = safeUrl(art.detail_url || art.image_url || art.thumb_url);
+  const originalSrc = safeUrl(art.original_url || art.detail_url || art.image_url);
+  const lbSeq = ++lightboxLoadSeq;
+  lbImg.decoding = "async";
   lbImg.alt = `${art.title} — obra original de ${art.artist}`;
   document.getElementById("zoom-lb-title").textContent = `${art.title} (${art.dimensions})`;
   setLbZoom(1);
-  document.getElementById("zoom-lightbox").classList.remove("hidden");
+  lightboxEl.classList.remove("hidden");
+  if (loadedImageUrls.has(originalSrc) || originalSrc === detailSrc) {
+    lbImg.src = originalSrc;
+  } else {
+    lbImg.src = detailSrc;
+    const orig = new Image();
+    orig.decoding = "async";
+    orig.onload = () => {
+      loadedImageUrls.add(originalSrc);
+      if (
+        lbSeq === lightboxLoadSeq &&
+        state.detailArtwork &&
+        state.detailArtwork.id === art.id &&
+        !lightboxEl.classList.contains("hidden")
+      ) {
+        lbImg.src = originalSrc;
+      }
+    };
+    orig.src = originalSrc;
+  }
 }
 
 export function closeFullscreenZoom() {

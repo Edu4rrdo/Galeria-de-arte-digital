@@ -155,7 +155,7 @@ def toggle_favorite(artwork_id: int):
 @catalog_bp.route("/media/obra/<slug>/<variant>")
 @require_gallery_access
 def serve_artwork_variant(slug: str, variant: str):
-    if variant not in ("thumb", "detail"):
+    if variant not in ("thumb", "detail", "original"):
         return jsonify({"error": "Variante de imagen inválida."}), 404
     conn = get_conn()
     try:
@@ -171,6 +171,11 @@ def serve_artwork_variant(slug: str, variant: str):
         conn.close()
     if row is None or ((row["deleted_at"] or "") and not is_manager):
         return jsonify({"error": "Obra no encontrada."}), 404
+    if variant == "original":
+        path = _resolve_media_path(row["image_source"], row["image_filename"])
+        if path is None:
+            return jsonify({"error": "Imagen no encontrada."}), 404
+        return send_file(path, conditional=True, max_age=604800)
     return _send_optimized_variant(row["image_source"], row["image_filename"], variant)
 
 
