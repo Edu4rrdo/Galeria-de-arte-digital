@@ -30,7 +30,7 @@ THEMES = {
         "logo_darken": False,
     },
     "ivory": {
-        "bg": colors.HexColor("#FAF7F0"),
+        "bg": colors.HexColor("#FFFFFF"),
         "panel": colors.HexColor("#FFFFFF"),
         "gold": colors.HexColor("#B08D52"),
         "gold_soft": colors.HexColor("#C9A66B"),
@@ -40,7 +40,7 @@ THEMES = {
         "qr_dark": "#1F1B16",
         "qr_bg": colors.HexColor("#FFFFFF"),
         "crop": colors.HexColor("#777777"),
-        "placeholder": colors.HexColor("#F2ECE1"),
+        "placeholder": colors.HexColor("#FFFFFF"),
         "logo_darken": True,
     },
 }
@@ -213,8 +213,9 @@ def _draw_double_frame(
     c: canvas.Canvas, x: float, y: float, w: float, h: float, pal: dict, pad: float, lw: float = 0.9
 ) -> None:
     c.saveState()
-    c.setFillColor(pal["bg"])
-    c.rect(x, y, w, h, stroke=0, fill=1)
+    if pal["bg"] != colors.HexColor("#FFFFFF"):
+        c.setFillColor(pal["bg"])
+        c.rect(x, y, w, h, stroke=0, fill=1)
     c.setStrokeColor(pal["gold"])
     c.setLineWidth(lw)
     c.rect(x + pad, y + pad, w - 2 * pad, h - 2 * pad, stroke=1, fill=0)

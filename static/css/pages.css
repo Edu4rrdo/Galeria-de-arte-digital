@@ -2906,12 +2906,12 @@
 }
 
 .mk-theme-ivory {
-  --mk-bg: #faf7f0;
+  --mk-bg: #ffffff;
   --mk-ink: #1f1b16;
   --mk-muted: #5d554a;
   --mk-gold: #b08d52;
   --mk-border: rgba(176, 141, 82, 0.65);
-  --mk-placeholder: #efe7d7;
+  --mk-placeholder: #ffffff;
 }
 
 .mk-card-preview {
